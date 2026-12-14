@@ -34,16 +34,22 @@ export async function saveMediaToIndexedDb(item: MediaItem): Promise<void> {
 
 export async function getProjectMediaFromIndexedDb(projectId: string): Promise<MediaItem[]> {
   try {
-    const db = await openMediaDb();
-    return await new Promise<MediaItem[]>((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, 'readonly');
-      const req = tx.objectStore(STORE_NAME).getAll();
-      req.onsuccess = () => {
-        const all = (req.result || []) as MediaItem[];
-        resolve(all.filter((m) => m.projectId === projectId));
-      };
-      req.onerror = () => reject(req.error);
-    });
+    const dbPromise = openMediaDb().then(
+      (db) =>
+        new Promise<MediaItem[]>((resolve, reject) => {
+          const tx = db.transaction(STORE_NAME, 'readonly');
+          const req = tx.objectStore(STORE_NAME).getAll();
+          req.onsuccess = () => {
+            const all = (req.result || []) as MediaItem[];
+            resolve(all.filter((m) => m.projectId === projectId));
+          };
+          req.onerror = () => reject(req.error);
+        })
+    );
+    const timeoutPromise = new Promise<MediaItem[]>((resolve) =>
+      window.setTimeout(() => resolve([]), 2500)
+    );
+    return await Promise.race([dbPromise, timeoutPromise]);
   } catch {
     return [];
   }

@@ -62,18 +62,24 @@ export class PublishShareModal {
     const targetUrl = this.sharedOriginUrl || this.liveUrl;
     if (!targetUrl) return;
     let svg = '';
-    try {
-      const res = await fetch('/api/qr', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url: targetUrl }),
-      });
-      if (res.ok && res.headers.get('content-type')?.includes('application/json')) {
-        const data = (await res.json()) as { svg?: string };
-        svg = data.svg || '';
+    if (!targetUrl.includes('#w=') && targetUrl.length <= 500) {
+      try {
+        const ctrl = new AbortController();
+        const t = window.setTimeout(() => ctrl.abort(), 2500);
+        const res = await fetch('/api/qr', {
+          method: 'POST',
+          signal: ctrl.signal,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url: targetUrl }),
+        });
+        window.clearTimeout(t);
+        if (res.ok && res.headers.get('content-type')?.includes('application/json')) {
+          const data = (await res.json()) as { svg?: string };
+          svg = data.svg || '';
+        }
+      } catch {
+        // fallback to browser QR generation
       }
-    } catch {
-      // fallback to browser QR generation
     }
 
     if (!svg) {

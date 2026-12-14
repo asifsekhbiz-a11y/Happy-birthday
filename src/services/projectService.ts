@@ -266,50 +266,70 @@ export async function publishProjectToLive(
     displayFont: project.themeConfig.displayFont,
   };
 
-  let serverAvailable = false;
+  let hasBackendApi = false;
   try {
-    const res = await fetch('/api/publish', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        slug,
-        projectId: project.id,
-        visibility: project.visibility,
-        isPasswordProtected: project.isPasswordProtected,
-        passwordHint: (project.passwordHint || '').slice(0, 200),
-        expiresAt: Number(project.expiresAt) || 0,
-        title: project.title.slice(0, 140),
-        celebrantName: project.celebrantName.slice(0, 100),
-        themeSummary,
-        publicPayload,
-        password: passwordPlaintext || '',
-        mediaItems: mediaItems
-          .filter((m) => m.dataUrl || m.externalUrl)
-          .map((m) => ({
-            id: m.id,
-            mediaType: m.mediaType,
-            mimeType: m.mimeType,
-            dataUrl: m.dataUrl || '',
-            externalUrl: (m.externalUrl || '').slice(0, 1000),
-          })),
-      }),
-    });
+    const healthCtrl = new AbortController();
+    const healthTimer = window.setTimeout(() => healthCtrl.abort(), 2500);
+    const healthRes = await fetch('/api/health', { signal: healthCtrl.signal });
+    window.clearTimeout(healthTimer);
+    if (healthRes.ok && healthRes.headers.get('content-type')?.includes('application/json')) {
+      const hJson = (await healthRes.json().catch(() => null)) as { ok?: boolean } | null;
+      hasBackendApi = Boolean(hJson?.ok);
+    }
+  } catch {
+    hasBackendApi = false;
+  }
 
-    const isJson = res.headers.get('content-type')?.includes('application/json');
-    if (res.ok && isJson) {
-      const json = (await res.json()) as { ok?: boolean; slug?: string };
-      if (json.ok) {
-        serverAvailable = true;
+  let serverAvailable = false;
+  if (hasBackendApi) {
+    try {
+      const pubCtrl = new AbortController();
+      const pubTimer = window.setTimeout(() => pubCtrl.abort(), 15000);
+      const res = await fetch('/api/publish', {
+        method: 'POST',
+        signal: pubCtrl.signal,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          slug,
+          projectId: project.id,
+          visibility: project.visibility,
+          isPasswordProtected: project.isPasswordProtected,
+          passwordHint: (project.passwordHint || '').slice(0, 200),
+          expiresAt: Number(project.expiresAt) || 0,
+          title: project.title.slice(0, 140),
+          celebrantName: project.celebrantName.slice(0, 100),
+          themeSummary,
+          publicPayload,
+          password: passwordPlaintext || '',
+          mediaItems: mediaItems
+            .filter((m) => m.dataUrl || m.externalUrl)
+            .map((m) => ({
+              id: m.id,
+              mediaType: m.mediaType,
+              mimeType: m.mimeType,
+              dataUrl: m.dataUrl || '',
+              externalUrl: (m.externalUrl || '').slice(0, 1000),
+            })),
+        }),
+      });
+      window.clearTimeout(pubTimer);
+
+      const isJson = res.headers.get('content-type')?.includes('application/json');
+      if (res.ok && isJson) {
+        const json = (await res.json()) as { ok?: boolean; slug?: string };
+        if (json.ok) {
+          serverAvailable = true;
+        }
+      } else if (res.status === 400 && isJson) {
+        const errJson = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(errJson.error || 'Invalid publish settings.');
       }
-    } else if (res.status === 400 && isJson) {
-      const errJson = (await res.json().catch(() => ({}))) as { error?: string };
-      throw new Error(errJson.error || 'Invalid publish settings.');
+    } catch (err) {
+      if (err instanceof Error && err.message.startsWith('Invalid')) {
+        throw err;
+      }
+      serverAvailable = false;
     }
-  } catch (err) {
-    if (err instanceof Error && err.message.startsWith('Invalid')) {
-      throw err;
-    }
-    serverAvailable = false;
   }
 
   if (serverAvailable) {

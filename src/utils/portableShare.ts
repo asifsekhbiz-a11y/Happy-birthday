@@ -25,7 +25,7 @@ export interface PortablePayloadEnvelope {
 
 function bytesToBase64Url(bytes: Uint8Array): string {
   let bin = '';
-  const chunk = 0x8000;
+  const chunk = 0x4000;
   for (let i = 0; i < bytes.length; i += chunk) {
     bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
   }
@@ -46,12 +46,13 @@ function base64UrlToBytes(b64u: string): Uint8Array {
 async function compressText(text: string): Promise<string> {
   const raw = new TextEncoder().encode(text);
   if (typeof CompressionStream !== 'undefined') {
-    const cs = new CompressionStream('deflate-raw');
-    const writer = cs.writable.getWriter();
-    await writer.write(raw);
-    await writer.close();
-    const compressed = new Uint8Array(await new Response(cs.readable).arrayBuffer());
-    return `c${bytesToBase64Url(compressed)}`;
+    try {
+      const stream = new Blob([raw]).stream().pipeThrough(new CompressionStream('deflate-raw'));
+      const compressed = new Uint8Array(await new Response(stream).arrayBuffer());
+      return `c${bytesToBase64Url(compressed)}`;
+    } catch {
+      // fall through to uncompressed encoding
+    }
   }
   return `u${bytesToBase64Url(raw)}`;
 }
@@ -65,11 +66,10 @@ async function decompressText(token: string): Promise<string> {
     if (typeof DecompressionStream === 'undefined') {
       throw new Error('This browser cannot open compressed share links.');
     }
-    const ds = new DecompressionStream('deflate-raw');
-    const writer = ds.writable.getWriter();
-    await writer.write(new Uint8Array(bytes));
-    await writer.close();
-    const out = new Uint8Array(await new Response(ds.readable).arrayBuffer());
+    const stream = new Blob([new Uint8Array(bytes)])
+      .stream()
+      .pipeThrough(new DecompressionStream('deflate-raw'));
+    const out = new Uint8Array(await new Response(stream).arrayBuffer());
     return new TextDecoder().decode(out);
   }
   if (prefix === 'u') {
