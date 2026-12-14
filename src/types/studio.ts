@@ -225,6 +225,8 @@ export interface BirthdayProject {
   createdAt: string;
   updatedAt: string;
   publishedAt: number;
+  publishedShareUrl?: string;
+  publishMode?: 'server' | 'static';
 }
 
 export interface MediaItem {

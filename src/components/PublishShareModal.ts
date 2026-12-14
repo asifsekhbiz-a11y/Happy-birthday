@@ -1,3 +1,4 @@
+import QRCode from 'qrcode';
 import {
   listProjectMedia,
   publishProjectToLive,
@@ -20,10 +21,11 @@ export class PublishShareModal {
   private qrSvg = '';
   private liveUrl = '';
   private sharedOriginUrl = '';
+  private strippedLargeMediaNote = false;
 
   constructor(opts: PublishModalOptions) {
     this.opts = opts;
-    this.updateUrls(slugify(opts.project.slug || opts.project.title));
+    this.updateUrls(slugify(opts.project.slug || opts.project.title), opts.project.publishedShareUrl);
     this.modal = document.createElement('div');
     this.modal.className = 'fixed inset-0 z-[9980] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4';
     document.body.appendChild(this.modal);
@@ -33,11 +35,20 @@ export class PublishShareModal {
     }
   }
 
-  private updateUrls(slug: string): void {
+  private updateUrls(slug: string, explicitLiveUrl?: string): void {
     const origin = window.location.origin;
-    this.liveUrl = `${origin}/birthday/${slug}`;
+    let hashPart = '';
+    if (explicitLiveUrl) {
+      const idx = explicitLiveUrl.indexOf('#');
+      if (idx >= 0) hashPart = explicitLiveUrl.slice(idx);
+    } else if (this.liveUrl.includes('#w=')) {
+      const idx = this.liveUrl.indexOf('#');
+      if (idx >= 0) hashPart = this.liveUrl.slice(idx);
+    }
+
+    this.liveUrl = `${origin}/birthday/${slug}${hashPart}`;
     if (origin.includes('ais-dev-')) {
-      this.sharedOriginUrl = `${origin.replace('ais-dev-', 'ais-pre-')}/birthday/${slug}`;
+      this.sharedOriginUrl = `${origin.replace('ais-dev-', 'ais-pre-')}/birthday/${slug}${hashPart}`;
     } else {
       this.sharedOriginUrl = this.liveUrl;
     }
@@ -48,22 +59,44 @@ export class PublishShareModal {
   }
 
   private async loadQr(): Promise<void> {
+    const targetUrl = this.sharedOriginUrl || this.liveUrl;
+    if (!targetUrl) return;
+    let svg = '';
     try {
       const res = await fetch('/api/qr', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url: this.sharedOriginUrl || this.liveUrl }),
+        body: JSON.stringify({ url: targetUrl }),
       });
-      if (res.ok) {
+      if (res.ok && res.headers.get('content-type')?.includes('application/json')) {
         const data = (await res.json()) as { svg?: string };
-        this.qrSvg = data.svg || '';
-        const qrBox = this.modal.querySelector('[data-qr-box]');
-        if (qrBox && this.qrSvg) {
-          qrBox.innerHTML = this.qrSvg;
-        }
+        svg = data.svg || '';
       }
     } catch {
-      // ignore QR error
+      // fallback to browser QR generation
+    }
+
+    if (!svg) {
+      try {
+        svg = await QRCode.toString(targetUrl, {
+          type: 'svg',
+          margin: 2,
+          width: 240,
+          color: { dark: '#111827', light: '#FFFFFF' },
+        });
+      } catch {
+        const qrBox = this.modal.querySelector('[data-qr-box]');
+        if (qrBox) {
+          qrBox.textContent = 'Copy link above';
+        }
+        return;
+      }
+    }
+
+    this.qrSvg = svg;
+    const qrBox = this.modal.querySelector('[data-qr-box]');
+    if (qrBox && this.qrSvg) {
+      qrBox.innerHTML = this.qrSvg;
     }
   }
 
@@ -161,6 +194,14 @@ export class PublishShareModal {
                          ? `<p class="text-[11px] text-zinc-400 leading-relaxed">
                               Note: Use the shared URL above (<span class="font-mono text-zinc-300">ais-pre-...</span>) or publish this app via AI Studio Share/Publish so friends without developer access can open the link directly.
                             </p>`
+                         : p.publishMode === 'static'
+                         ? `<p class="text-[11px] text-zinc-400 leading-relaxed">
+                              ${
+                                this.strippedLargeMediaNote
+                                  ? 'Static portable link ready! Large uploaded files cannot fit inside a serverless URL — paste direct image/MP3 URLs for friends on other devices.'
+                                  : 'Static portable link ready! Share the full URL above with anyone on any device.'
+                              }
+                            </p>`
                          : ''
                      }
                    </div>
@@ -234,7 +275,8 @@ export class PublishShareModal {
         await saveProjectToCloud(p);
         const media = await listProjectMedia(p.id, this.opts.user.uid);
         const result = await publishProjectToLive(this.opts.user, p, media, passwordPlain);
-        this.updateUrls(result.slug);
+        this.strippedLargeMediaNote = result.strippedLargeMedia;
+        this.updateUrls(result.slug, result.liveUrl);
         this.opts.onUpdated(p);
         showToast('Birthday website published live!', 'success');
         this.render();

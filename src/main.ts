@@ -42,10 +42,11 @@ function mountEditor(user: StudioUser, project: BirthdayProject): void {
 function bootstrap(): void {
   const path = window.location.pathname;
   const pubMatch = path.match(/^\/birthday\/([a-z0-9-]+)\/?$/i);
+  const hasPortableHash = window.location.hash.startsWith('#w=');
 
   // Strict Public Route Isolation: Visitors never load Studio UI
-  if (pubMatch) {
-    const slug = pubMatch[1].toLowerCase();
+  if (pubMatch || hasPortableHash) {
+    const slug = pubMatch ? pubMatch[1].toLowerCase() : 'portable';
     activePublicView = new PublicBirthdayView(appRoot, slug);
     return;
   }

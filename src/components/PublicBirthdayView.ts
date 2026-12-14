@@ -1,4 +1,12 @@
+import { getProjectMediaFromIndexedDb } from '../services/mediaStorage';
+import { getLocalPublishedEnvelope } from '../services/projectService';
 import { BirthdayProject } from '../types/studio';
+import {
+  extractPortableTokenFromLocation,
+  parsePortableShareToken,
+  PortablePayloadEnvelope,
+  unsealPortableJson,
+} from '../utils/portableShare';
 import { escapeHtml } from '../utils/sanitize';
 import { BirthdayWebsiteRenderer } from './BirthdayRenderer';
 
@@ -35,6 +43,8 @@ export class PublicBirthdayView {
   private slug: string;
   private renderer: BirthdayWebsiteRenderer | null = null;
   private unlockToken = '';
+  private portableEnvelope: PortablePayloadEnvelope | null = null;
+  private portableMediaMap: Record<string, string> = {};
 
   constructor(root: HTMLElement, slug: string) {
     this.root = root;
@@ -56,12 +66,60 @@ export class PublicBirthdayView {
     `;
 
     try {
-      const res = await fetch(`/api/public/birthday/${encodeURIComponent(this.slug)}`);
-      const data = (await res.json()) as PublicMetaResponse;
+      let data: PublicMetaResponse | null = null;
+      let serverResponded = false;
 
-      if (!res.ok) {
-        this.renderUnavailable(data.error || 'This birthday celebration is unavailable.');
-        return;
+      const hashTokenPreview = extractPortableTokenFromLocation();
+      if (this.slug && this.slug !== 'portable') {
+        try {
+          const res = await fetch(`/api/public/birthday/${encodeURIComponent(this.slug)}`);
+          const isJson = res.headers.get('content-type')?.includes('application/json');
+          if (isJson) {
+            if (res.ok) {
+              serverResponded = true;
+              data = (await res.json()) as PublicMetaResponse;
+            } else if (!hashTokenPreview) {
+              serverResponded = true;
+              data = (await res.json()) as PublicMetaResponse;
+              this.renderUnavailable(data.error || 'This birthday celebration is unavailable.');
+              return;
+            }
+          }
+        } catch {
+          serverResponded = false;
+        }
+      }
+
+      // Static Hosting (Netlify) / Portable Link Fallback
+      if (!serverResponded || !data) {
+        const hashToken = extractPortableTokenFromLocation();
+        let envelope: PortablePayloadEnvelope | null = null;
+        if (hashToken) {
+          envelope = await parsePortableShareToken(hashToken);
+        } else if (this.slug) {
+          envelope = getLocalPublishedEnvelope(this.slug);
+        }
+
+        if (!envelope) {
+          this.renderUnavailable('This birthday celebration link is unavailable or incomplete.');
+          return;
+        }
+        if (envelope.expiresAt && envelope.expiresAt > 0 && Date.now() > envelope.expiresAt) {
+          this.renderUnavailable('This birthday link has expired.');
+          return;
+        }
+
+        this.portableEnvelope = envelope;
+        this.portableMediaMap = envelope.mediaMap || {};
+        data = {
+          slug: envelope.slug,
+          title: envelope.title,
+          celebrantName: envelope.celebrantName,
+          isPasswordProtected: envelope.isPasswordProtected,
+          passwordHint: envelope.passwordHint,
+          themeSummary: envelope.themeSummary as PublicMetaResponse['themeSummary'],
+          publicPayload: envelope.publicPayload,
+        };
       }
 
       document.title = data.isPasswordProtected
@@ -80,7 +138,7 @@ export class PublicBirthdayView {
 
       this.mountCelebration(data.publicPayload);
     } catch {
-      this.renderUnavailable('Unable to reach the celebration server right now.');
+      this.renderUnavailable('Unable to open this birthday celebration right now.');
     }
   }
 
@@ -157,6 +215,29 @@ export class PublicBirthdayView {
       errEl?.classList.add('hidden');
 
       try {
+        // Static portable decryption on Netlify
+        if (this.portableEnvelope?.sealedEnvelope) {
+          try {
+            const decrypted = await unsealPortableJson<{
+              publicPayload: NonNullable<PublicMetaResponse['publicPayload']>;
+              mediaMap?: Record<string, string>;
+            }>(password, this.portableEnvelope.sealedEnvelope);
+            this.portableMediaMap = decrypted.mediaMap || {};
+            this.mountCelebration(decrypted.publicPayload);
+            return;
+          } catch {
+            if (errEl) {
+              errEl.textContent = 'Incorrect password. Please check the hint and try again.';
+              errEl.classList.remove('hidden');
+            }
+            if (submitBtn) {
+              submitBtn.disabled = false;
+              submitBtn.textContent = 'Unlock Surprise';
+            }
+            return;
+          }
+        }
+
         const res = await fetch(`/api/public/birthday/${encodeURIComponent(this.slug)}/unlock`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -232,19 +313,34 @@ export class PublicBirthdayView {
       project: pseudoProject,
       deviceWidth: window.innerWidth < 640 ? 'mobile' : 'desktop',
       mediaResolver: async (mediaId, fallbackSrc) => {
-        try {
-          const res = await fetch(
-            `/api/public/birthday/${encodeURIComponent(this.slug)}/media/${encodeURIComponent(mediaId)}`,
-            {
-              headers: this.unlockToken ? { Authorization: `Bearer ${this.unlockToken}` } : {},
-            }
-          );
-          if (!res.ok) return fallbackSrc;
-          const json = (await res.json()) as { dataUrl?: string; externalUrl?: string };
-          return json.dataUrl || json.externalUrl || fallbackSrc;
-        } catch {
-          return fallbackSrc;
+        if (this.portableMediaMap[mediaId]) {
+          return this.portableMediaMap[mediaId];
         }
+        if (!this.portableEnvelope && this.slug && this.slug !== 'portable') {
+          try {
+            const res = await fetch(
+              `/api/public/birthday/${encodeURIComponent(this.slug)}/media/${encodeURIComponent(mediaId)}`,
+              {
+                headers: this.unlockToken ? { Authorization: `Bearer ${this.unlockToken}` } : {},
+              }
+            );
+            if (res.ok && res.headers.get('content-type')?.includes('application/json')) {
+              const json = (await res.json()) as { dataUrl?: string; externalUrl?: string };
+              return json.dataUrl || json.externalUrl || fallbackSrc;
+            }
+          } catch {
+            // fallback to local IndexedDB check
+          }
+        }
+        try {
+          const lookupProjectId = this.portableEnvelope?.projectId || this.slug;
+          const localItems = await getProjectMediaFromIndexedDb(lookupProjectId);
+          const match = localItems.find((m) => m.id === mediaId);
+          if (match) return match.dataUrl || match.externalUrl || fallbackSrc;
+        } catch {
+          // ignore
+        }
+        return fallbackSrc;
       },
     });
 

@@ -6,6 +6,7 @@ import {
   StudioUser,
 } from '../types/studio';
 import { createId, deepClone, slugify } from '../utils/sanitize';
+import { buildPortableShareToken, PortablePayloadEnvelope } from '../utils/portableShare';
 import {
   deleteMediaFromIndexedDb,
   getProjectMediaFromIndexedDb,
@@ -220,13 +221,25 @@ export async function listCustomTemplates(_ownerId: string): Promise<BirthdayTem
   return readJson<BirthdayTemplate[]>(TEMPLATES_KEY, []);
 }
 
-// --- Publishing & Server-Side Password Sealing (Express Server Storage) ---
+const LOCAL_PUBLISHED_PREFIX = 'wishora_published_local_';
+
+export function getLocalPublishedEnvelope(slug: string): PortablePayloadEnvelope | null {
+  try {
+    const raw = localStorage.getItem(`${LOCAL_PUBLISHED_PREFIX}${slug}`);
+    if (!raw) return null;
+    return JSON.parse(raw) as PortablePayloadEnvelope;
+  } catch {
+    return null;
+  }
+}
+
+// --- Publishing & Server-Side / Portable Password Sealing ---
 export async function publishProjectToLive(
   _user: StudioUser,
   project: BirthdayProject,
   mediaItems: MediaItem[],
   passwordPlaintext?: string
-): Promise<{ slug: string; liveUrl: string }> {
+): Promise<{ slug: string; liveUrl: string; mode: 'server' | 'static'; strippedLargeMedia: boolean }> {
   const slug = slugify(project.slug || project.title);
   if (project.isPasswordProtected && (!passwordPlaintext || passwordPlaintext.length < 3)) {
     throw new Error('Please enter a password (at least 3 characters) before publishing a password-protected website.');
@@ -253,61 +266,155 @@ export async function publishProjectToLive(
     displayFont: project.themeConfig.displayFont,
   };
 
-  const res = await fetch('/api/publish', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      slug,
-      projectId: project.id,
-      visibility: project.visibility,
-      isPasswordProtected: project.isPasswordProtected,
-      passwordHint: (project.passwordHint || '').slice(0, 200),
-      expiresAt: Number(project.expiresAt) || 0,
-      title: project.title.slice(0, 140),
-      celebrantName: project.celebrantName.slice(0, 100),
-      themeSummary,
-      publicPayload,
-      password: passwordPlaintext || '',
-      mediaItems: mediaItems
-        .filter((m) => m.dataUrl || m.externalUrl)
-        .map((m) => ({
-          id: m.id,
-          mediaType: m.mediaType,
-          mimeType: m.mimeType,
-          dataUrl: m.dataUrl || '',
-          externalUrl: (m.externalUrl || '').slice(0, 1000),
-        })),
-    }),
-  });
+  let serverAvailable = false;
+  try {
+    const res = await fetch('/api/publish', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        slug,
+        projectId: project.id,
+        visibility: project.visibility,
+        isPasswordProtected: project.isPasswordProtected,
+        passwordHint: (project.passwordHint || '').slice(0, 200),
+        expiresAt: Number(project.expiresAt) || 0,
+        title: project.title.slice(0, 140),
+        celebrantName: project.celebrantName.slice(0, 100),
+        themeSummary,
+        publicPayload,
+        password: passwordPlaintext || '',
+        mediaItems: mediaItems
+          .filter((m) => m.dataUrl || m.externalUrl)
+          .map((m) => ({
+            id: m.id,
+            mediaType: m.mediaType,
+            mimeType: m.mimeType,
+            dataUrl: m.dataUrl || '',
+            externalUrl: (m.externalUrl || '').slice(0, 1000),
+          })),
+      }),
+    });
 
-  if (!res.ok) {
-    const errJson = (await res.json().catch(() => ({}))) as { error?: string };
-    throw new Error(errJson.error || 'Failed to publish website.');
+    const isJson = res.headers.get('content-type')?.includes('application/json');
+    if (res.ok && isJson) {
+      const json = (await res.json()) as { ok?: boolean; slug?: string };
+      if (json.ok) {
+        serverAvailable = true;
+      }
+    } else if (res.status === 400 && isJson) {
+      const errJson = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new Error(errJson.error || 'Invalid publish settings.');
+    }
+  } catch (err) {
+    if (err instanceof Error && err.message.startsWith('Invalid')) {
+      throw err;
+    }
+    serverAvailable = false;
   }
 
+  if (serverAvailable) {
+    const liveUrl = `${window.location.origin}/birthday/${slug}`;
+    project.slug = slug;
+    project.status = 'published';
+    project.publishedAt = Date.now();
+    project.publishMode = 'server';
+    project.publishedShareUrl = liveUrl;
+    await saveProjectToCloud(project);
+
+    return {
+      slug,
+      liveUrl,
+      mode: 'server',
+      strippedLargeMedia: false,
+    };
+  }
+
+  // Static Hosting Fallback (Netlify / GitHub Pages / Vite preview without Express)
+  if (project.visibility === 'private') {
+    try {
+      localStorage.removeItem(`${LOCAL_PUBLISHED_PREFIX}${slug}`);
+    } catch {
+      // ignore
+    }
+    const disabledUrl = `${window.location.origin}/birthday/${slug}`;
+    project.slug = slug;
+    project.status = 'published';
+    project.publishedAt = Date.now();
+    project.publishMode = 'static';
+    project.publishedShareUrl = disabledUrl;
+    await saveProjectToCloud(project);
+    return {
+      slug,
+      liveUrl: disabledUrl,
+      mode: 'static',
+      strippedLargeMedia: false,
+    };
+  }
+
+  const { token, strippedLargeMedia } = await buildPortableShareToken({
+    slug,
+    project,
+    publicPayload,
+    themeSummary,
+    mediaItems,
+    passwordPlaintext,
+  });
+
+  // Save local published copy as well for same-browser slug access
+  try {
+    localStorage.setItem(
+      `${LOCAL_PUBLISHED_PREFIX}${slug}`,
+      JSON.stringify({
+        v: 1,
+        slug,
+        projectId: project.id,
+        title: project.title,
+        celebrantName: project.celebrantName,
+        isPasswordProtected: project.isPasswordProtected,
+        passwordHint: project.passwordHint || '',
+        expiresAt: Number(project.expiresAt) || 0,
+        themeSummary,
+        publicPayload: project.isPasswordProtected ? undefined : publicPayload,
+      })
+    );
+  } catch {
+    // ignore storage quota
+  }
+
+  const liveUrl = `${window.location.origin}/birthday/${slug}#w=${token}`;
   project.slug = slug;
   project.status = 'published';
   project.publishedAt = Date.now();
+  project.publishMode = 'static';
+  project.publishedShareUrl = liveUrl;
   await saveProjectToCloud(project);
 
   return {
     slug,
-    liveUrl: `${window.location.origin}/birthday/${slug}`,
+    liveUrl,
+    mode: 'static',
+    strippedLargeMedia,
   };
 }
 
 export async function unpublishProject(project: BirthdayProject): Promise<void> {
   const slug = slugify(project.slug);
-  const res = await fetch('/api/unpublish', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ slug }),
-  });
-  if (!res.ok) {
-    const errJson = (await res.json().catch(() => ({}))) as { error?: string };
-    throw new Error(errJson.error || 'Failed to unpublish website.');
+  try {
+    await fetch('/api/unpublish', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ slug }),
+    });
+  } catch {
+    // ignore on static hosts
+  }
+  try {
+    localStorage.removeItem(`${LOCAL_PUBLISHED_PREFIX}${slug}`);
+  } catch {
+    // ignore
   }
   project.status = 'draft';
+  project.publishedShareUrl = '';
   await saveProjectToCloud(project);
 }
 
