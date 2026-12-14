@@ -223,11 +223,54 @@ export async function listCustomTemplates(_ownerId: string): Promise<BirthdayTem
 
 const LOCAL_PUBLISHED_PREFIX = 'wishora_published_local_';
 
-export function getLocalPublishedEnvelope(slug: string): PortablePayloadEnvelope | null {
+export function getLocalPublishedEnvelope(slugOrId: string): PortablePayloadEnvelope | null {
   try {
-    const raw = localStorage.getItem(`${LOCAL_PUBLISHED_PREFIX}${slug}`);
-    if (!raw) return null;
-    return JSON.parse(raw) as PortablePayloadEnvelope;
+    const direct =
+      localStorage.getItem(`${LOCAL_PUBLISHED_PREFIX}${slugOrId}`) ||
+      localStorage.getItem(`${LOCAL_PUBLISHED_PREFIX}${slugOrId.toLowerCase()}`);
+    if (direct) {
+      return JSON.parse(direct) as PortablePayloadEnvelope;
+    }
+
+    const projects = readAllProjectsRaw();
+    const matched = projects.find(
+      (p) =>
+        p.status === 'published' &&
+        p.visibility === 'public' &&
+        (p.id === slugOrId || p.slug.toLowerCase() === slugOrId.toLowerCase())
+    );
+    if (!matched || matched.isPasswordProtected) {
+      return null;
+    }
+
+    return {
+      v: 1,
+      slug: matched.slug,
+      projectId: matched.id,
+      title: matched.title,
+      celebrantName: matched.celebrantName,
+      isPasswordProtected: false,
+      expiresAt: Number(matched.expiresAt) || 0,
+      themeSummary: {
+        bgColor: matched.themeConfig.bgColor,
+        bgGradient: matched.themeConfig.bgGradient,
+        surfaceColor: matched.themeConfig.surfaceColor,
+        textColor: matched.themeConfig.textColor,
+        buttonColor: matched.themeConfig.buttonColor,
+        buttonTextColor: matched.themeConfig.buttonTextColor,
+        accentColor: matched.themeConfig.accentColor,
+        displayFont: matched.themeConfig.displayFont,
+      },
+      publicPayload: {
+        title: matched.title,
+        celebrantName: matched.celebrantName,
+        celebrantAge: matched.celebrantAge,
+        birthdayDate: matched.birthdayDate,
+        themeConfig: matched.themeConfig,
+        settings: matched.settings,
+        sections: matched.sections.filter((s) => s.visible),
+      },
+    };
   } catch {
     return null;
   }
