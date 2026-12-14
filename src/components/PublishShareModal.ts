@@ -1,16 +1,15 @@
-import { User } from 'firebase/auth';
 import {
   listProjectMedia,
   publishProjectToLive,
   saveProjectToCloud,
   unpublishProject,
 } from '../services/projectService';
-import { BirthdayProject } from '../types/studio';
+import { BirthdayProject, StudioUser } from '../types/studio';
 import { escapeHtml, slugify } from '../utils/sanitize';
 import { showToast } from './Toast';
 
 export interface PublishModalOptions {
-  user: User;
+  user: StudioUser;
   project: BirthdayProject;
   onUpdated: (project: BirthdayProject) => void;
 }

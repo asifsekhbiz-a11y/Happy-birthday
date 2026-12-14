@@ -4,27 +4,14 @@ import fs from 'fs';
 import path from 'path';
 import dotenv from 'dotenv';
 import QRCode from 'qrcode';
-import { initializeApp, getApps, getApp } from 'firebase-admin/app';
-import { getAuth } from 'firebase-admin/auth';
 
 dotenv.config();
 
 const __dirname = path.resolve();
 const PORT = Number(process.env.PORT || 3000);
-
-interface FirebaseConfig {
-  projectId: string;
-  apiKey?: string;
-  firestoreDatabaseId?: string;
-}
-
-const firebaseConfigPath = path.join(__dirname, 'firebase-applet-config.json');
-const firebaseConfig: FirebaseConfig = JSON.parse(fs.readFileSync(firebaseConfigPath, 'utf-8'));
-
-const adminApp = getApps().length
-  ? getApp()
-  : initializeApp({ projectId: firebaseConfig.projectId });
-const adminAuth = getAuth(adminApp);
+const DATA_DIR = path.join(__dirname, 'data');
+const PUBLISHED_DIR = path.join(DATA_DIR, 'published');
+fs.mkdirSync(PUBLISHED_DIR, { recursive: true });
 
 const SESSION_SECRET = process.env.SESSION_SECRET
   ? Buffer.from(process.env.SESSION_SECRET, 'utf-8')
@@ -140,58 +127,6 @@ function verifyUnlockToken(token: string, expectedSlug: string): { mediaKeyHex: 
   }
 }
 
-// --- Firestore REST API Helpers (no Admin IAM needed) ---
-type FirestoreValue =
-  | { stringValue: string }
-  | { integerValue: string }
-  | { doubleValue: number }
-  | { booleanValue: boolean }
-  | { timestampValue: string }
-  | { nullValue: null }
-  | { arrayValue: { values?: FirestoreValue[] } }
-  | { mapValue: { fields?: Record<string, FirestoreValue> } };
-
-function decodeFirestoreValue(val: FirestoreValue): unknown {
-  if ('stringValue' in val) return val.stringValue;
-  if ('integerValue' in val) return Number(val.integerValue);
-  if ('doubleValue' in val) return Number(val.doubleValue);
-  if ('booleanValue' in val) return val.booleanValue;
-  if ('timestampValue' in val) return val.timestampValue;
-  if ('nullValue' in val) return null;
-  if ('arrayValue' in val) {
-    return (val.arrayValue.values || []).map(decodeFirestoreValue);
-  }
-  if ('mapValue' in val) {
-    const out: Record<string, unknown> = {};
-    const fields = val.mapValue.fields || {};
-    for (const [k, v] of Object.entries(fields)) {
-      out[k] = decodeFirestoreValue(v);
-    }
-    return out;
-  }
-  return null;
-}
-
-async function fetchPublicFirestoreDoc(docPath: string): Promise<Record<string, unknown> | null> {
-  const dbId = firebaseConfig.firestoreDatabaseId || '(default)';
-  const keyParam = firebaseConfig.apiKey ? `?key=${encodeURIComponent(firebaseConfig.apiKey)}` : '';
-  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseConfig.projectId)}/databases/${encodeURIComponent(dbId)}/documents/${docPath}${keyParam}`;
-  const res = await fetch(url);
-  if (!res.ok) {
-    if (res.status !== 404) {
-      console.warn(`Firestore REST read (${docPath}) returned ${res.status}`);
-    }
-    return null;
-  }
-  const json = (await res.json()) as { fields?: Record<string, FirestoreValue> };
-  if (!json.fields) return null;
-  const decoded: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(json.fields)) {
-    decoded[k] = decodeFirestoreValue(v);
-  }
-  return decoded;
-}
-
 function isValidSlug(slug: string): boolean {
   return typeof slug === 'string' && slug.length >= 2 && slug.length <= 100 && /^[a-z0-9-]+$/.test(slug);
 }
@@ -200,13 +135,64 @@ function isValidId(id: string): boolean {
   return typeof id === 'string' && id.length >= 1 && id.length <= 128 && /^[a-zA-Z0-9_-]+$/.test(id);
 }
 
+interface StoredPublishedMedia {
+  id: string;
+  mediaType: string;
+  mimeType: string;
+  dataUrl?: string;
+  sealedMedia?: string;
+  externalUrl?: string;
+}
+
+interface StoredPublishedRecord {
+  slug: string;
+  projectId: string;
+  isPublished: boolean;
+  visibility: 'public' | 'private';
+  isPasswordProtected: boolean;
+  passwordHint: string;
+  expiresAt: number;
+  title: string;
+  celebrantName: string;
+  themeSummary: Record<string, unknown>;
+  publicPayload: Record<string, unknown> | null;
+  sealedEnvelope: string;
+  mediaMap: Record<string, StoredPublishedMedia>;
+  publishedAt: number;
+  updatedAt: number;
+}
+
+function getPublishedFilePath(slug: string): string {
+  const safeSlug = path.basename(slug);
+  return path.join(PUBLISHED_DIR, `${safeSlug}.json`);
+}
+
+function readPublishedRecord(slug: string): StoredPublishedRecord | null {
+  if (!isValidSlug(slug)) return null;
+  const filePath = getPublishedFilePath(slug);
+  if (!fs.existsSync(filePath)) return null;
+  try {
+    const raw = fs.readFileSync(filePath, 'utf-8');
+    return JSON.parse(raw) as StoredPublishedRecord;
+  } catch {
+    return null;
+  }
+}
+
+function writePublishedRecord(slug: string, record: StoredPublishedRecord): void {
+  const filePath = getPublishedFilePath(slug);
+  const tmpPath = `${filePath}.${crypto.randomBytes(6).toString('hex')}.tmp`;
+  fs.writeFileSync(tmpPath, JSON.stringify(record), 'utf-8');
+  fs.renameSync(tmpPath, filePath);
+}
+
 async function startServer() {
   const app = express();
   app.set('trust proxy', 1);
-  app.use(express.json({ limit: '15mb' }));
+  app.use(express.json({ limit: '30mb' }));
 
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true });
+    res.json({ ok: true, app: 'Wishora' });
   });
 
   // Generate QR code SVG for share links
@@ -230,63 +216,140 @@ async function startServer() {
     }
   });
 
-  // Seal a password-protected birthday payload & media on the server
-  app.post('/api/protected/seal', async (req, res) => {
+  // Publish / update a live birthday celebration on the Wishora server
+  app.post('/api/publish', (req, res) => {
     try {
-      const authHeader = req.headers.authorization || '';
-      const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
-      if (!token) {
-        res.status(401).json({ error: 'Authentication token required.' });
-        return;
-      }
-
-      const decodedToken = await adminAuth.verifyIdToken(token);
-      if (!decodedToken.uid) {
-        res.status(401).json({ error: 'Invalid authentication token.' });
-        return;
-      }
-
-      const { slug, password, payload, mediaItems } = req.body as {
+      const {
+        slug,
+        projectId,
+        visibility,
+        isPasswordProtected,
+        passwordHint,
+        expiresAt,
+        title,
+        celebrantName,
+        themeSummary,
+        publicPayload,
+        password,
+        mediaItems,
+      } = req.body as {
         slug?: string;
+        projectId?: string;
+        visibility?: string;
+        isPasswordProtected?: boolean;
+        passwordHint?: string;
+        expiresAt?: number;
+        title?: string;
+        celebrantName?: string;
+        themeSummary?: Record<string, unknown>;
+        publicPayload?: Record<string, unknown>;
         password?: string;
-        payload?: unknown;
-        mediaItems?: Array<{ id: string; dataUrl?: string }>;
+        mediaItems?: Array<{
+          id: string;
+          mediaType?: string;
+          mimeType?: string;
+          dataUrl?: string;
+          externalUrl?: string;
+        }>;
       };
 
       if (!slug || !isValidSlug(slug)) {
-        res.status(400).json({ error: 'Invalid website slug.' });
+        res.status(400).json({ error: 'Invalid website slug. Use lowercase letters, numbers, and hyphens.' });
         return;
       }
-      if (!password || typeof password !== 'string' || password.length < 3 || password.length > 128) {
-        res.status(400).json({ error: 'Password must be between 3 and 128 characters.' });
+      if (!projectId || !isValidId(projectId)) {
+        res.status(400).json({ error: 'Invalid project identifier.' });
         return;
       }
-      if (!payload || typeof payload !== 'object') {
+      if (!publicPayload || typeof publicPayload !== 'object') {
         res.status(400).json({ error: 'Birthday payload is required.' });
         return;
       }
 
-      const { sealedEnvelope, mediaKeyHex } = sealWithPassword(password, payload);
-      const mediaKey = Buffer.from(mediaKeyHex, 'hex');
-      const sealedMediaMap: Record<string, string> = {};
+      const protect = Boolean(isPasswordProtected);
+      if (protect && (!password || typeof password !== 'string' || password.length < 3 || password.length > 128)) {
+        res.status(400).json({ error: 'Password must be between 3 and 128 characters.' });
+        return;
+      }
 
+      let sealedEnvelope = '';
+      let storedPublicPayload: Record<string, unknown> | null = publicPayload;
+      let mediaKey: Buffer | null = null;
+
+      if (protect) {
+        const sealed = sealWithPassword(password!, publicPayload);
+        sealedEnvelope = sealed.sealedEnvelope;
+        mediaKey = Buffer.from(sealed.mediaKeyHex, 'hex');
+        storedPublicPayload = null;
+      }
+
+      const mediaMap: Record<string, StoredPublishedMedia> = {};
       if (Array.isArray(mediaItems)) {
         for (const item of mediaItems) {
-          if (item && isValidId(item.id) && typeof item.dataUrl === 'string' && item.dataUrl.length > 0) {
-            sealedMediaMap[item.id] = encryptWithKey(item.dataUrl, mediaKey);
-          }
+          if (!item || !isValidId(item.id)) continue;
+          const rawData = typeof item.dataUrl === 'string' ? item.dataUrl : '';
+          const extUrl = typeof item.externalUrl === 'string' ? item.externalUrl.slice(0, 1000) : '';
+          mediaMap[item.id] = {
+            id: item.id,
+            mediaType: String(item.mediaType || 'image').slice(0, 32),
+            mimeType: String(item.mimeType || 'application/octet-stream').slice(0, 80),
+            dataUrl: protect ? '' : rawData,
+            sealedMedia: protect && mediaKey && rawData ? encryptWithKey(rawData, mediaKey) : '',
+            externalUrl: extUrl,
+          };
         }
       }
 
-      res.json({ sealedEnvelope, sealedMediaMap });
+      const existing = readPublishedRecord(slug);
+      const now = Date.now();
+      const record: StoredPublishedRecord = {
+        slug,
+        projectId,
+        isPublished: true,
+        visibility: visibility === 'private' ? 'private' : 'public',
+        isPasswordProtected: protect,
+        passwordHint: String(passwordHint || '').slice(0, 200),
+        expiresAt: Number(expiresAt) || 0,
+        title: String(title || 'Birthday Celebration').slice(0, 140),
+        celebrantName: String(celebrantName || 'Friend').slice(0, 100),
+        themeSummary: themeSummary && typeof themeSummary === 'object' ? themeSummary : {},
+        publicPayload: storedPublicPayload,
+        sealedEnvelope,
+        mediaMap,
+        publishedAt: existing?.publishedAt || now,
+        updatedAt: now,
+      };
+
+      writePublishedRecord(slug, record);
+      res.json({ ok: true, slug });
     } catch (err) {
-      console.error('Seal error:', err);
-      res.status(401).json({ error: 'Authorization failed while sealing project.' });
+      console.error('Publish error:', err);
+      res.status(500).json({ error: 'Failed to publish birthday page.' });
     }
   });
 
-  // Public Birthday Website Metadata/Payload Endpoint (never exposes drafts, secrets, or sealedEnvelope)
-  app.get('/api/public/birthday/:slug', async (req, res) => {
+  app.post('/api/unpublish', (req, res) => {
+    try {
+      const { slug } = req.body as { slug?: string };
+      if (!slug || !isValidSlug(slug)) {
+        res.status(400).json({ error: 'Invalid website slug.' });
+        return;
+      }
+      const existing = readPublishedRecord(slug);
+      if (existing) {
+        existing.isPublished = false;
+        existing.updatedAt = Date.now();
+        writePublishedRecord(slug, existing);
+      }
+      res.json({ ok: true });
+    } catch (err) {
+      console.error('Unpublish error:', err);
+      res.status(500).json({ error: 'Failed to unpublish birthday page.' });
+    }
+  });
+
+  // Public Birthday Website Metadata/Payload Endpoint (never exposes secrets or sealedEnvelope)
+  app.get('/api/public/birthday/:slug', (req, res) => {
     try {
       const { slug } = req.params;
       if (!isValidSlug(slug)) {
@@ -294,7 +357,7 @@ async function startServer() {
         return;
       }
 
-      const docData = await fetchPublicFirestoreDoc(`published/${slug}`);
+      const docData = readPublishedRecord(slug);
       if (!docData || docData.isPublished !== true || docData.visibility !== 'public') {
         res.status(404).json({ error: 'This birthday celebration page is unavailable or unpublished.' });
         return;
@@ -306,8 +369,7 @@ async function startServer() {
         return;
       }
 
-      const isPasswordProtected = docData.isPasswordProtected === true;
-      if (isPasswordProtected) {
+      if (docData.isPasswordProtected) {
         res.json({
           slug: docData.slug,
           title: docData.title,
@@ -336,7 +398,7 @@ async function startServer() {
   });
 
   // Server-side Password Verification & Unlock Endpoint
-  app.post('/api/public/birthday/:slug/unlock', async (req, res) => {
+  app.post('/api/public/birthday/:slug/unlock', (req, res) => {
     try {
       const { slug } = req.params;
       if (!isValidSlug(slug)) {
@@ -359,7 +421,7 @@ async function startServer() {
         return;
       }
 
-      const docData = await fetchPublicFirestoreDoc(`published/${slug}`);
+      const docData = readPublishedRecord(slug);
       if (!docData || docData.isPublished !== true || docData.visibility !== 'public') {
         res.status(404).json({ error: 'Birthday celebration not found.' });
         return;
@@ -395,7 +457,7 @@ async function startServer() {
   });
 
   // Public or Token-Unlocked Media Resolver Endpoint
-  app.get('/api/public/birthday/:slug/media/:mediaId', async (req, res) => {
+  app.get('/api/public/birthday/:slug/media/:mediaId', (req, res) => {
     try {
       const { slug, mediaId } = req.params;
       if (!isValidSlug(slug) || !isValidId(mediaId)) {
@@ -403,13 +465,13 @@ async function startServer() {
         return;
       }
 
-      const pubDoc = await fetchPublicFirestoreDoc(`published/${slug}`);
+      const pubDoc = readPublishedRecord(slug);
       if (!pubDoc || pubDoc.isPublished !== true || pubDoc.visibility !== 'public') {
         res.status(404).json({ error: 'Not found.' });
         return;
       }
 
-      const mediaDoc = await fetchPublicFirestoreDoc(`published/${slug}/media/${mediaId}`);
+      const mediaDoc = pubDoc.mediaMap?.[mediaId];
       if (!mediaDoc) {
         res.status(404).json({ error: 'Media item not found.' });
         return;
@@ -466,7 +528,7 @@ async function startServer() {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Atelier Lumi server listening on http://0.0.0.0:${PORT}`);
+    console.log(`Wishora server listening on http://0.0.0.0:${PORT}`);
   });
 }
 

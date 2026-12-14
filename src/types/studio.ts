@@ -265,3 +265,9 @@ export interface BirthdayTemplate {
   settings: ProjectSettings;
   sections: BirthdaySection[];
 }
+
+export interface StudioUser {
+  uid: string;
+  displayName: string;
+  email: string;
+}

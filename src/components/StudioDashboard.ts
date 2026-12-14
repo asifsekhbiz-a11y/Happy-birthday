@@ -1,5 +1,5 @@
-import { User } from 'firebase/auth';
 import { BUILTIN_TEMPLATES, createProjectFromTemplate } from '../data/templates';
+import { getProjectMediaFromIndexedDb } from '../services/mediaStorage';
 import {
   createProjectInCloud,
   deleteProjectFromCloud,
@@ -8,16 +8,15 @@ import {
   listOwnerProjects,
   parseImportedProjectJson,
 } from '../services/projectService';
-import { BirthdayProject, BirthdayTemplate } from '../types/studio';
+import { BirthdayProject, BirthdayTemplate, StudioUser } from '../types/studio';
 import { createId, deepClone, escapeHtml, formatRelativeDate, slugify } from '../utils/sanitize';
 import { BirthdayWebsiteRenderer } from './BirthdayRenderer';
 import { PublishShareModal } from './PublishShareModal';
 import { showToast } from './Toast';
 
 export interface StudioDashboardOptions {
-  user: User;
+  user: StudioUser;
   onOpenEditor: (project: BirthdayProject) => void;
-  onSignOut: () => void;
 }
 
 type DashFilter = 'all' | 'draft' | 'published' | 'recent' | 'templates' | 'saved-templates';
@@ -64,7 +63,7 @@ export class StudioDashboard {
       }
     } catch (err) {
       console.error(err);
-      showToast('Unable to load cloud projects.', 'error');
+      showToast('Unable to load saved projects.', 'error');
     } finally {
       this.loading = false;
       this.render();
@@ -81,7 +80,7 @@ export class StudioDashboard {
         <!-- Strict 3-Zone Top Navigation Bar -->
         <header class="h-16 px-4 md:px-6 border-b border-zinc-800/80 bg-[#0E1016]/95 backdrop-blur flex items-center justify-between gap-4 md:gap-8 sticky top-0 z-30">
           <a href="/" class="text-lg md:text-xl font-bold tracking-tight font-display text-amber-300 whitespace-nowrap shrink-0">
-            Atelier Lumi
+            Wishora
           </a>
 
           <nav class="hidden md:flex items-center gap-6 text-sm font-medium text-zinc-400">
@@ -123,14 +122,11 @@ export class StudioDashboard {
               </div>
             </div>
 
-            <div class="pt-4 border-t border-zinc-800/80 space-y-2">
+            <div class="pt-4 border-t border-zinc-800/80 space-y-1">
               <div class="px-2">
-                <div class="text-xs font-medium truncate text-zinc-200">${escapeHtml(this.opts.user.displayName || 'Studio Owner')}</div>
-                <div class="text-[11px] text-zinc-500 truncate">${escapeHtml(this.opts.user.email || '')}</div>
+                <div class="text-xs font-medium truncate text-zinc-200">${escapeHtml(this.opts.user.displayName || 'Wishora Creator')}</div>
+                <div class="text-[11px] text-zinc-500 truncate">${escapeHtml(this.opts.user.email || 'Local Studio')}</div>
               </div>
-              <button data-sign-out class="w-full px-3 py-2 rounded-xl border border-zinc-800 hover:bg-zinc-900 text-xs text-zinc-400 hover:text-white text-left">
-                Sign Out
-              </button>
             </div>
           </aside>
 
@@ -744,6 +740,11 @@ export class StudioDashboard {
       mode: 'public',
       project: deepClone(project),
       deviceWidth: window.innerWidth < 640 ? 'mobile' : 'desktop',
+      mediaResolver: async (mediaId, fallbackSrc) => {
+        const items = await getProjectMediaFromIndexedDb(project.id);
+        const found = items.find((m) => m.id === mediaId);
+        return found?.dataUrl || found?.externalUrl || fallbackSrc;
+      },
     });
     modal.querySelector('[data-close-prev]')?.addEventListener('click', () => {
       renderer.destroy();
@@ -862,8 +863,6 @@ export class StudioDashboard {
     this.root.querySelectorAll<HTMLButtonElement>('[data-new-project]').forEach((btn) => {
       btn.addEventListener('click', () => this.openNewProjectModal());
     });
-
-    this.root.querySelector('[data-sign-out]')?.addEventListener('click', () => this.opts.onSignOut());
 
     this.root.querySelector<HTMLInputElement>('[data-search-input]')?.addEventListener('input', (e) => {
       this.searchQuery = (e.target as HTMLInputElement).value;

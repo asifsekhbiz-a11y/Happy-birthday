@@ -1,34 +1,74 @@
 import {
-  collection,
-  deleteDoc,
-  doc,
-  getDoc,
-  getDocs,
-  limit,
-  query,
-  serverTimestamp,
-  setDoc,
-  updateDoc,
-  where,
-} from 'firebase/firestore';
-import { User } from 'firebase/auth';
-import {
   BirthdayProject,
   BirthdayTemplate,
   MediaItem,
   ProjectVersion,
-  ThemeConfig,
+  StudioUser,
 } from '../types/studio';
 import { createId, deepClone, slugify } from '../utils/sanitize';
-import { db, handleFirestoreError, OperationType } from './firebase';
 import {
   deleteMediaFromIndexedDb,
   getProjectMediaFromIndexedDb,
   saveMediaToIndexedDb,
 } from './mediaStorage';
 
-function normalizeProjectFields(project: BirthdayProject, ownerId: string) {
+const PROJECTS_KEY = 'wishora_projects_v1';
+const VERSIONS_KEY = 'wishora_versions_v1';
+const TEMPLATES_KEY = 'wishora_custom_templates_v1';
+const DEFAULT_USER: StudioUser = {
+  uid: 'wishora-studio-owner',
+  displayName: 'Wishora Creator',
+  email: 'Local Studio',
+};
+
+export function getStudioUser(): StudioUser {
+  return DEFAULT_USER;
+}
+
+function readJson<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return fallback;
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeJson<T>(key: string, value: T): void {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch (err) {
+    console.warn('LocalStorage write warning:', err);
+  }
+}
+
+function readAllProjectsRaw(): BirthdayProject[] {
+  const existing = readJson<BirthdayProject[]>(PROJECTS_KEY, []);
+  if (existing.length > 0) return existing;
+
+  // Migrate any legacy backup entries automatically so nothing is lost
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith('atelier_lumi_backup_')) {
+        const legacy = JSON.parse(localStorage.getItem(k) || '[]') as BirthdayProject[];
+        if (Array.isArray(legacy) && legacy.length > 0) {
+          writeJson(PROJECTS_KEY, legacy);
+          return legacy;
+        }
+      }
+    }
+  } catch {
+    // ignore migration error
+  }
+  return [];
+}
+
+function normalizeProjectFields(project: BirthdayProject, ownerId: string): BirthdayProject {
   return {
+    ...deepClone(project),
+    ownerId: ownerId || DEFAULT_USER.uid,
     title: (project.title || 'Untitled Celebration').slice(0, 140),
     slug: slugify(project.slug || project.title || project.id),
     celebrantName: (project.celebrantName || 'Friend').slice(0, 100),
@@ -40,133 +80,65 @@ function normalizeProjectFields(project: BirthdayProject, ownerId: string) {
     isPasswordProtected: Boolean(project.isPasswordProtected),
     passwordHint: (project.passwordHint || '').slice(0, 200),
     expiresAt: Number(project.expiresAt) || 0,
-    themeConfig: project.themeConfig,
-    settings: project.settings,
     sections: (project.sections || []).slice(0, 50),
     publishedAt: Number(project.publishedAt) || 0,
-    ownerId,
   };
 }
 
-export async function ensureUserProfile(user: User): Promise<void> {
-  const ref = doc(db, 'users', user.uid);
-  try {
-    const snap = await getDoc(ref);
-    if (!snap.exists()) {
-      await setDoc(ref, {
-        uid: user.uid,
-        email: (user.email || 'studio@atelierlumi.app').slice(0, 200),
-        displayName: (user.displayName || 'Studio Creator').slice(0, 100),
-        photoURL: (user.photoURL || '').slice(0, 500),
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    } else {
-      await updateDoc(ref, {
-        displayName: (user.displayName || 'Studio Creator').slice(0, 100),
-        email: (user.email || 'studio@atelierlumi.app').slice(0, 200),
-        photoURL: (user.photoURL || '').slice(0, 500),
-        updatedAt: serverTimestamp(),
-      });
-    }
-  } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, `users/${user.uid}`);
-  }
-}
-
-export async function listOwnerProjects(ownerId: string): Promise<BirthdayProject[]> {
-  try {
-    const q = query(
-      collection(db, 'projects'),
-      where('ownerId', '==', ownerId),
-      limit(50)
-    );
-    const snap = await getDocs(q);
-    const projects = snap.docs.map((d) => {
-      const data = d.data() as Record<string, unknown>;
-      return {
-        ...data,
-        id: d.id,
-        createdAt:
-          typeof (data.createdAt as { toDate?: () => Date })?.toDate === 'function'
-            ? (data.createdAt as { toDate: () => Date }).toDate().toISOString()
-            : String(data.createdAt || new Date().toISOString()),
-        updatedAt:
-          typeof (data.updatedAt as { toDate?: () => Date })?.toDate === 'function'
-            ? (data.updatedAt as { toDate: () => Date }).toDate().toISOString()
-            : String(data.updatedAt || new Date().toISOString()),
-      } as BirthdayProject;
-    });
-    projects.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
-    saveLocalBackup(ownerId, projects);
-    return projects;
-  } catch (err) {
-    handleFirestoreError(err, OperationType.LIST, 'projects');
-  }
+export async function listOwnerProjects(_ownerId: string): Promise<BirthdayProject[]> {
+  const list = readAllProjectsRaw();
+  list.sort((a, b) => new Date(b.updatedAt || 0).getTime() - new Date(a.updatedAt || 0).getTime());
+  return list;
 }
 
 export async function createProjectInCloud(project: BirthdayProject): Promise<void> {
-  const path = `projects/${project.id}`;
-  try {
-    const clean = normalizeProjectFields(project, project.ownerId);
-    await setDoc(doc(db, 'projects', project.id), {
-      id: project.id,
-      ...clean,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-  } catch (err) {
-    handleFirestoreError(err, OperationType.CREATE, path);
-  }
+  const now = new Date().toISOString();
+  const clean = normalizeProjectFields(project, project.ownerId);
+  clean.createdAt = clean.createdAt || now;
+  clean.updatedAt = now;
+
+  const list = readAllProjectsRaw().filter((p) => p.id !== clean.id);
+  list.unshift(clean);
+  writeJson(PROJECTS_KEY, list);
 }
 
 export async function saveProjectToCloud(project: BirthdayProject): Promise<void> {
-  const path = `projects/${project.id}`;
-  try {
-    const clean = normalizeProjectFields(project, project.ownerId);
-    await updateDoc(doc(db, 'projects', project.id), {
-      title: clean.title,
-      slug: clean.slug,
-      celebrantName: clean.celebrantName,
-      celebrantAge: clean.celebrantAge,
-      birthdayDate: clean.birthdayDate,
-      category: clean.category,
-      status: clean.status,
-      visibility: clean.visibility,
-      isPasswordProtected: clean.isPasswordProtected,
-      passwordHint: clean.passwordHint,
-      expiresAt: clean.expiresAt,
-      themeConfig: clean.themeConfig,
-      settings: clean.settings,
-      sections: clean.sections,
-      publishedAt: clean.publishedAt,
-      updatedAt: serverTimestamp(),
-    });
-  } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, path);
+  const now = new Date().toISOString();
+  const clean = normalizeProjectFields(project, project.ownerId);
+  clean.updatedAt = now;
+
+  const list = readAllProjectsRaw();
+  const idx = list.findIndex((p) => p.id === clean.id);
+  if (idx >= 0) {
+    clean.createdAt = list[idx].createdAt || clean.createdAt || now;
+    list[idx] = clean;
+  } else {
+    clean.createdAt = clean.createdAt || now;
+    list.unshift(clean);
   }
+  writeJson(PROJECTS_KEY, list);
 }
 
 export async function deleteProjectFromCloud(project: BirthdayProject): Promise<void> {
-  const path = `projects/${project.id}`;
-  try {
-    await deleteDoc(doc(db, 'projects', project.id));
-    if (project.slug) {
-      try {
-        await deleteDoc(doc(db, 'published', project.slug));
-      } catch {
-        // published doc might not exist yet
-      }
+  const list = readAllProjectsRaw().filter((p) => p.id !== project.id);
+  writeJson(PROJECTS_KEY, list);
+
+  if (project.slug) {
+    try {
+      await fetch('/api/unpublish', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ slug: slugify(project.slug) }),
+      });
+    } catch {
+      // ignore offline unpublish cleanup
     }
-  } catch (err) {
-    handleFirestoreError(err, OperationType.DELETE, path);
   }
 }
 
-// --- Version History ---
+// --- Version History (LocalStorage) ---
 export async function createProjectVersion(project: BirthdayProject, label: string): Promise<ProjectVersion> {
   const versionId = createId('ver');
-  const path = `projects/${project.id}/versions/${versionId}`;
   const snapshot = deepClone({
     id: project.id,
     ownerId: project.ownerId,
@@ -187,204 +159,79 @@ export async function createProjectVersion(project: BirthdayProject, label: stri
     publishedAt: project.publishedAt,
   });
 
-  try {
-    await setDoc(doc(db, 'projects', project.id, 'versions', versionId), {
-      id: versionId,
-      ownerId: project.ownerId,
-      projectId: project.id,
-      label: label.slice(0, 120),
-      snapshot,
-      createdAt: serverTimestamp(),
-    });
-    return {
-      id: versionId,
-      ownerId: project.ownerId,
-      projectId: project.id,
-      label: label.slice(0, 120),
-      snapshot,
-      createdAt: new Date().toISOString(),
-    };
-  } catch (err) {
-    handleFirestoreError(err, OperationType.CREATE, path);
-  }
+  const ver: ProjectVersion = {
+    id: versionId,
+    ownerId: project.ownerId || DEFAULT_USER.uid,
+    projectId: project.id,
+    label: label.slice(0, 120),
+    snapshot,
+    createdAt: new Date().toISOString(),
+  };
+
+  const all = readJson<Record<string, ProjectVersion[]>>(VERSIONS_KEY, {});
+  const list = all[project.id] || [];
+  list.unshift(ver);
+  all[project.id] = list.slice(0, 20);
+  writeJson(VERSIONS_KEY, all);
+  return ver;
 }
 
-export async function listProjectVersions(projectId: string, ownerId: string): Promise<ProjectVersion[]> {
-  const path = `projects/${projectId}/versions`;
-  try {
-    const q = query(
-      collection(db, 'projects', projectId, 'versions'),
-      where('ownerId', '==', ownerId),
-      limit(25)
-    );
-    const snap = await getDocs(q);
-    const list = snap.docs.map((d) => {
-      const data = d.data() as Record<string, unknown>;
-      return {
-        ...data,
-        id: d.id,
-        createdAt:
-          typeof (data.createdAt as { toDate?: () => Date })?.toDate === 'function'
-            ? (data.createdAt as { toDate: () => Date }).toDate().toISOString()
-            : String(data.createdAt || new Date().toISOString()),
-      } as ProjectVersion;
-    });
-    list.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-    return list;
-  } catch (err) {
-    handleFirestoreError(err, OperationType.LIST, path);
-  }
+export async function listProjectVersions(projectId: string, _ownerId: string): Promise<ProjectVersion[]> {
+  const all = readJson<Record<string, ProjectVersion[]>>(VERSIONS_KEY, {});
+  return all[projectId] || [];
 }
 
-// --- Media Manager Cloud + IndexedDB Sync ---
+// --- Media Manager (IndexedDB) ---
 export async function saveProjectMedia(item: MediaItem): Promise<void> {
   await saveMediaToIndexedDb(item);
-  // Sync items <= 850KB directly to Firestore media subcollection for live share links
-  const cloudDataUrl = item.dataUrl && item.dataUrl.length <= 850_000 ? item.dataUrl : '';
-  const path = `projects/${item.projectId}/media/${item.id}`;
-  try {
-    await setDoc(doc(db, 'projects', item.projectId, 'media', item.id), {
-      id: item.id,
-      ownerId: item.ownerId,
-      projectId: item.projectId,
-      name: item.name.slice(0, 160),
-      mediaType: item.mediaType,
-      mimeType: item.mimeType.slice(0, 80),
-      sizeBytes: item.sizeBytes,
-      dataUrl: cloudDataUrl,
-      externalUrl: (item.externalUrl || '').slice(0, 1000),
-      filters: item.filters,
-      createdAt: serverTimestamp(),
-    });
-  } catch (err) {
-    handleFirestoreError(err, OperationType.CREATE, path);
-  }
 }
 
-export async function listProjectMedia(projectId: string, ownerId: string): Promise<MediaItem[]> {
-  const localMedia = await getProjectMediaFromIndexedDb(projectId);
-  const path = `projects/${projectId}/media`;
-  try {
-    const q = query(
-      collection(db, 'projects', projectId, 'media'),
-      where('ownerId', '==', ownerId),
-      limit(40)
-    );
-    const snap = await getDocs(q);
-    const map = new Map<string, MediaItem>();
-    for (const m of localMedia) {
-      map.set(m.id, m);
-    }
-    for (const d of snap.docs) {
-      const data = d.data() as Record<string, unknown>;
-      const existingLocal = map.get(d.id);
-      const item: MediaItem = {
-        id: d.id,
-        ownerId: String(data.ownerId || ownerId),
-        projectId,
-        name: String(data.name || 'Media'),
-        mediaType: (data.mediaType as MediaItem['mediaType']) || 'image',
-        mimeType: String(data.mimeType || 'image/jpeg'),
-        sizeBytes: Number(data.sizeBytes || 0),
-        dataUrl: String(data.dataUrl || existingLocal?.dataUrl || ''),
-        externalUrl: String(data.externalUrl || ''),
-        filters: (data.filters as MediaItem['filters']) || {
-          brightness: 100,
-          contrast: 100,
-          saturate: 100,
-          preset: 'none',
-        },
-        createdAt:
-          typeof (data.createdAt as { toDate?: () => Date })?.toDate === 'function'
-            ? (data.createdAt as { toDate: () => Date }).toDate().toISOString()
-            : new Date().toISOString(),
-      };
-      map.set(d.id, item);
-    }
-    return Array.from(map.values()).sort(
-      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-    );
-  } catch (err) {
-    handleFirestoreError(err, OperationType.LIST, path);
-  }
+export async function listProjectMedia(projectId: string, _ownerId: string): Promise<MediaItem[]> {
+  const items = await getProjectMediaFromIndexedDb(projectId);
+  return items.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
 }
 
-export async function deleteProjectMedia(projectId: string, mediaId: string): Promise<void> {
+export async function deleteProjectMedia(_projectId: string, mediaId: string): Promise<void> {
   await deleteMediaFromIndexedDb(mediaId);
-  const path = `projects/${projectId}/media/${mediaId}`;
-  try {
-    await deleteDoc(doc(db, 'projects', projectId, 'media', mediaId));
-  } catch (err) {
-    handleFirestoreError(err, OperationType.DELETE, path);
-  }
 }
 
-// --- Custom Saved Templates ---
+// --- Custom Saved Templates (LocalStorage) ---
 export async function saveCustomTemplate(
-  ownerId: string,
+  _ownerId: string,
   name: string,
   project: BirthdayProject
 ): Promise<void> {
-  const id = createId('ctpl');
-  const path = `users/${ownerId}/custom_templates/${id}`;
-  try {
-    await setDoc(doc(db, 'users', ownerId, 'custom_templates', id), {
-      id,
-      ownerId,
-      name: name.slice(0, 120),
-      category: project.category.slice(0, 60),
-      templateData: {
-        themeConfig: project.themeConfig,
-        settings: project.settings,
-        sections: project.sections,
-      },
-      createdAt: serverTimestamp(),
-    });
-  } catch (err) {
-    handleFirestoreError(err, OperationType.CREATE, path);
-  }
+  const tpl: BirthdayTemplate = {
+    id: createId('ctpl'),
+    name: name.slice(0, 120),
+    category: (project.category || 'Custom').slice(0, 60),
+    description: 'Saved from your Wishora Studio project.',
+    accentPreview: project.themeConfig?.buttonColor || '#D4AF37',
+    themeConfig: deepClone(project.themeConfig),
+    settings: deepClone(project.settings),
+    sections: deepClone(project.sections),
+  };
+  const all = readJson<BirthdayTemplate[]>(TEMPLATES_KEY, []);
+  all.unshift(tpl);
+  writeJson(TEMPLATES_KEY, all.slice(0, 30));
 }
 
-export async function listCustomTemplates(ownerId: string): Promise<BirthdayTemplate[]> {
-  const path = `users/${ownerId}/custom_templates`;
-  try {
-    const q = query(
-      collection(db, 'users', ownerId, 'custom_templates'),
-      where('ownerId', '==', ownerId),
-      limit(30)
-    );
-    const snap = await getDocs(q);
-    return snap.docs.map((d) => {
-      const data = d.data() as Record<string, unknown>;
-      const td = (data.templateData || {}) as {
-        themeConfig: ThemeConfig;
-        settings: BirthdayProject['settings'];
-        sections: BirthdayProject['sections'];
-      };
-      return {
-        id: d.id,
-        name: String(data.name || 'Custom Template'),
-        category: String(data.category || 'Custom'),
-        description: 'Saved from your Studio project.',
-        accentPreview: td.themeConfig?.buttonColor || '#D4AF37',
-        themeConfig: td.themeConfig,
-        settings: td.settings,
-        sections: td.sections || [],
-      };
-    });
-  } catch (err) {
-    handleFirestoreError(err, OperationType.LIST, path);
-  }
+export async function listCustomTemplates(_ownerId: string): Promise<BirthdayTemplate[]> {
+  return readJson<BirthdayTemplate[]>(TEMPLATES_KEY, []);
 }
 
-// --- Publishing & Server-Side Password Sealing ---
+// --- Publishing & Server-Side Password Sealing (Express Server Storage) ---
 export async function publishProjectToLive(
-  user: User,
+  _user: StudioUser,
   project: BirthdayProject,
   mediaItems: MediaItem[],
   passwordPlaintext?: string
 ): Promise<{ slug: string; liveUrl: string }> {
   const slug = slugify(project.slug || project.title);
+  if (project.isPasswordProtected && (!passwordPlaintext || passwordPlaintext.length < 3)) {
+    throw new Error('Please enter a password (at least 3 characters) before publishing a password-protected website.');
+  }
+
   const publicPayload = {
     title: project.title,
     celebrantName: project.celebrantName,
@@ -406,48 +253,12 @@ export async function publishProjectToLive(
     displayFont: project.themeConfig.displayFont,
   };
 
-  let sealedEnvelope = '';
-  let sealedMediaMap: Record<string, string> = {};
-  let storedPublicPayload: Record<string, unknown> = publicPayload;
-
-  if (project.isPasswordProtected) {
-    if (!passwordPlaintext || passwordPlaintext.length < 3) {
-      throw new Error('Please enter a password (at least 3 characters) before publishing a password-protected website.');
-    }
-    const idToken = await user.getIdToken();
-    const res = await fetch('/api/protected/seal', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${idToken}`,
-      },
-      body: JSON.stringify({
-        slug,
-        password: passwordPlaintext,
-        payload: publicPayload,
-        mediaItems: mediaItems
-          .filter((m) => m.dataUrl && m.dataUrl.length <= 850_000)
-          .map((m) => ({ id: m.id, dataUrl: m.dataUrl })),
-      }),
-    });
-    if (!res.ok) {
-      const errJson = (await res.json().catch(() => ({}))) as { error?: string };
-      throw new Error(errJson.error || 'Failed to seal protected website.');
-    }
-    const sealed = (await res.json()) as {
-      sealedEnvelope: string;
-      sealedMediaMap: Record<string, string>;
-    };
-    sealedEnvelope = sealed.sealedEnvelope;
-    sealedMediaMap = sealed.sealedMediaMap || {};
-    storedPublicPayload = {}; // Empty in Firestore when password-protected!
-  }
-
-  const pubRef = doc(db, 'published', slug);
-  try {
-    const existingSnap = await getDoc(pubRef);
-    const commonFields = {
-      isPublished: true,
+  const res = await fetch('/api/publish', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      slug,
+      projectId: project.id,
       visibility: project.visibility,
       isPasswordProtected: project.isPasswordProtected,
       passwordHint: (project.passwordHint || '').slice(0, 200),
@@ -455,109 +266,61 @@ export async function publishProjectToLive(
       title: project.title.slice(0, 140),
       celebrantName: project.celebrantName.slice(0, 100),
       themeSummary,
-      publicPayload: storedPublicPayload,
-      sealedEnvelope,
-      updatedAt: serverTimestamp(),
-    };
+      publicPayload,
+      password: passwordPlaintext || '',
+      mediaItems: mediaItems
+        .filter((m) => m.dataUrl || m.externalUrl)
+        .map((m) => ({
+          id: m.id,
+          mediaType: m.mediaType,
+          mimeType: m.mimeType,
+          dataUrl: m.dataUrl || '',
+          externalUrl: (m.externalUrl || '').slice(0, 1000),
+        })),
+    }),
+  });
 
-    if (!existingSnap.exists()) {
-      await setDoc(pubRef, {
-        slug,
-        projectId: project.id,
-        ownerId: user.uid,
-        ...commonFields,
-        publishedAt: serverTimestamp(),
-      });
-    } else {
-      await updateDoc(pubRef, commonFields);
-    }
-
-    // Sync referenced media to /published/{slug}/media/{mediaId}
-    for (const item of mediaItems) {
-      if (!item.dataUrl && !item.externalUrl) continue;
-      if (item.dataUrl && item.dataUrl.length > 850_000) continue;
-      const pubMediaRef = doc(db, 'published', slug, 'media', item.id);
-      const existingMedia = await getDoc(pubMediaRef);
-      const mediaPayload = project.isPasswordProtected
-        ? {
-            dataUrl: '',
-            sealedMedia: sealedMediaMap[item.id] || '',
-            externalUrl: (item.externalUrl || '').slice(0, 1000),
-          }
-        : {
-            dataUrl: item.dataUrl || '',
-            sealedMedia: '',
-            externalUrl: (item.externalUrl || '').slice(0, 1000),
-          };
-      if (!existingMedia.exists()) {
-        await setDoc(pubMediaRef, {
-          id: item.id,
-          ownerId: user.uid,
-          slug,
-          mediaType: item.mediaType,
-          mimeType: item.mimeType,
-          ...mediaPayload,
-          createdAt: serverTimestamp(),
-        });
-      } else {
-        await updateDoc(pubMediaRef, mediaPayload);
-      }
-    }
-
-    project.slug = slug;
-    project.status = 'published';
-    project.publishedAt = Date.now();
-    await saveProjectToCloud(project);
-
-    return {
-      slug,
-      liveUrl: `${window.location.origin}/birthday/${slug}`,
-    };
-  } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, `published/${slug}`);
+  if (!res.ok) {
+    const errJson = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(errJson.error || 'Failed to publish website.');
   }
+
+  project.slug = slug;
+  project.status = 'published';
+  project.publishedAt = Date.now();
+  await saveProjectToCloud(project);
+
+  return {
+    slug,
+    liveUrl: `${window.location.origin}/birthday/${slug}`,
+  };
 }
 
 export async function unpublishProject(project: BirthdayProject): Promise<void> {
   const slug = slugify(project.slug);
-  try {
-    const pubRef = doc(db, 'published', slug);
-    const snap = await getDoc(pubRef);
-    if (snap.exists()) {
-      await updateDoc(pubRef, {
-        isPublished: false,
-        updatedAt: serverTimestamp(),
-      });
-    }
-    project.status = 'draft';
-    await saveProjectToCloud(project);
-  } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, `published/${slug}`);
+  const res = await fetch('/api/unpublish', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ slug }),
+  });
+  if (!res.ok) {
+    const errJson = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(errJson.error || 'Failed to unpublish website.');
   }
-}
-
-// --- Local Backup, Export & Import ---
-export function saveLocalBackup(ownerId: string, projects: BirthdayProject[]): void {
-  try {
-    const compact = projects.map((p) => ({
-      ...p,
-      sections: p.sections.map((s) => ({
-        ...s,
-        // Keep base64 short if needed or keep full structure for local restore
-      })),
-    }));
-    localStorage.setItem(`atelier_lumi_backup_${ownerId}`, JSON.stringify(compact));
-  } catch {
-    // ignore quota errors in localStorage
-  }
+  project.status = 'draft';
+  await saveProjectToCloud(project);
 }
 
 export function exportProjectJson(project: BirthdayProject): void {
-  const payload = JSON.stringify({
-    format: 'atelier-lumi-birthday-v1',
-    exportedAt: new Date().toISOString(),
-    project,
-  }, null, 2);
+  const payload = JSON.stringify(
+    {
+      format: 'wishora-birthday-v1',
+      exportedAt: new Date().toISOString(),
+      project,
+    },
+    null,
+    2
+  );
   const blob = new Blob([payload], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -580,7 +343,7 @@ export function parseImportedProjectJson(rawJson: string, ownerId: string): Birt
   return {
     ...deepClone(source as BirthdayProject),
     id: createId('proj'),
-    ownerId,
+    ownerId: ownerId || DEFAULT_USER.uid,
     title: `${baseTitle}`,
     slug: `${slugify(baseTitle)}-${Date.now().toString(36).slice(-4)}`,
     status: 'draft',

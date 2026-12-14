@@ -1,4 +1,3 @@
-import { User } from 'firebase/auth';
 import { ANIMATION_OPTIONS, FONT_OPTIONS, THEME_PRESETS } from '../data/themes';
 import { IMG_CAKE, IMG_HERO_GOLD, IMG_PORTRAIT } from '../data/templates';
 import { birthdayAudioEngine, getProjectMediaFromIndexedDb } from '../services/mediaStorage';
@@ -16,6 +15,7 @@ import {
   ImageFilterPreset,
   ProjectVersion,
   SectionType,
+  StudioUser,
   ThemePresetId,
 } from '../types/studio';
 import { createId, deepClone, escapeHtml, normalizeDirectMediaUrl, safeUrl } from '../utils/sanitize';
@@ -25,7 +25,7 @@ import { PublishShareModal } from './PublishShareModal';
 import { showToast } from './Toast';
 
 export interface StudioEditorOptions {
-  user: User;
+  user: StudioUser;
   project: BirthdayProject;
   onBackToDashboard: () => void;
   onProjectChanged: (project: BirthdayProject) => void;
@@ -172,7 +172,7 @@ export class StudioEditor {
       await saveProjectToCloud(this.project);
       this.opts.onProjectChanged(this.project);
       this.setSaveLabel('Saved');
-      if (!silent) showToast('Project saved to cloud.', 'success');
+      if (!silent) showToast('Project saved.', 'success');
     } catch (err) {
       this.setSaveLabel('Save failed');
       if (!silent) showToast(err instanceof Error ? err.message : 'Failed to save.', 'error');
@@ -683,11 +683,7 @@ export class StudioEditor {
               this.project.settings.bgSongUrl = inlineUrl;
               this.project.settings.bgSongAutoplay = true;
             }, true);
-            if (item.dataUrl && item.dataUrl.length > 850_000) {
-              showToast('Large MP3 fixed locally; keep files under 800KB or use an MP3 link for cross-device sharing.', 'info');
-            } else {
-              showToast(`"${cleanTitle}" fixed for the whole project!`, 'success');
-            }
+            showToast(`"${cleanTitle}" fixed for the whole project!`, 'success');
             renderSongModal();
           },
         });

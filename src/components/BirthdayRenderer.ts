@@ -1287,7 +1287,7 @@ export class BirthdayWebsiteRenderer {
         </div>
         <div class="flex-1 min-w-0 text-center sm:text-left">
           <div class="font-semibold truncate">${escapeHtml(active?.title || 'Birthday Soundtrack')}</div>
-          <div class="text-xs opacity-70 truncate">${escapeHtml(active?.artist || 'Atelier Lumi Audio')}</div>
+          <div class="text-xs opacity-70 truncate">${escapeHtml(active?.artist || 'Wishora Audio')}</div>
         </div>
         <button data-music-toggle class="px-5 py-2.5 rounded-xl font-semibold text-sm shrink-0 whitespace-nowrap"
           style="background:${escapeHtml(theme.buttonColor)}; color:${escapeHtml(theme.buttonTextColor)}">

@@ -88,7 +88,7 @@ export class PublicBirthdayView {
     this.root.innerHTML = `
       <div class="min-h-screen flex items-center justify-center bg-[#09090D] text-stone-100 p-6">
         <div class="max-w-md w-full rounded-2xl border border-zinc-800 bg-zinc-950/90 p-8 text-center space-y-4 shadow-2xl">
-          <p class="text-xs uppercase tracking-widest text-amber-400">Atelier Lumi</p>
+          <p class="text-xs uppercase tracking-widest text-amber-400">Wishora</p>
           <h1 class="text-2xl font-bold font-display">Celebration Unavailable</h1>
           <p class="text-sm text-zinc-400 leading-relaxed">${escapeHtml(message)}</p>
         </div>
