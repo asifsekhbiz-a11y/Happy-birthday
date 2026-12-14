@@ -1,0 +1,328 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Hardened Helpers ---
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(ownerId) {
+      return isVerified() && request.auth.uid == ownerId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidSlug(slug) {
+      return slug is string && slug.size() >= 2 && slug.size() <= 100 && slug.matches('^[a-z0-9\\-]+$');
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'photoURL', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 100))
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500));
+    }
+
+    function isValidCustomTemplate(data) {
+      return data.keys().hasAll(['id', 'ownerId', 'name', 'category', 'templateData', 'createdAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'name', 'category', 'templateData', 'createdAt'])
+        && isValidId(data.id)
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 60
+        && data.templateData is map && data.templateData.size() <= 30;
+    }
+
+    function isValidProject(data) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'title', 'slug', 'celebrantName',
+          'status', 'visibility', 'isPasswordProtected',
+          'themeConfig', 'settings', 'sections', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'title', 'slug', 'celebrantName', 'celebrantAge',
+          'birthdayDate', 'category', 'status', 'visibility',
+          'isPasswordProtected', 'passwordHint', 'expiresAt',
+          'themeConfig', 'settings', 'sections', 'createdAt', 'updatedAt', 'publishedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
+        && isValidSlug(data.slug)
+        && data.celebrantName is string && data.celebrantName.size() >= 1 && data.celebrantName.size() <= 100
+        && (!('celebrantAge' in data) || (data.celebrantAge is number && data.celebrantAge >= 0 && data.celebrantAge <= 150))
+        && (!('birthdayDate' in data) || (data.birthdayDate is string && data.birthdayDate.size() <= 40))
+        && (!('category' in data) || (data.category is string && data.category.size() >= 1 && data.category.size() <= 60))
+        && data.status in ['draft', 'published']
+        && data.visibility in ['public', 'private']
+        && data.isPasswordProtected is bool
+        && (!('passwordHint' in data) || (data.passwordHint is string && data.passwordHint.size() <= 200))
+        && (!('expiresAt' in data) || (data.expiresAt is number && data.expiresAt >= 0))
+        && data.themeConfig is map && data.themeConfig.size() <= 30
+        && data.settings is map && data.settings.size() <= 30
+        && data.sections is list && data.sections.size() <= 50 && (data.sections.size() == 0 || data.sections[0] is map)
+        && (!('publishedAt' in data) || data.publishedAt is number);
+    }
+
+    function isValidProjectVersion(data) {
+      return data.keys().hasAll(['id', 'ownerId', 'projectId', 'label', 'snapshot', 'createdAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'projectId', 'label', 'snapshot', 'createdAt'])
+        && isValidId(data.id)
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidId(data.projectId)
+        && data.label is string && data.label.size() >= 1 && data.label.size() <= 120
+        && data.snapshot is map && data.snapshot.size() <= 30;
+    }
+
+    function isValidProjectMedia(data) {
+      return data.keys().hasAll(['id', 'ownerId', 'projectId', 'name', 'mediaType', 'mimeType', 'sizeBytes', 'createdAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'projectId', 'name', 'mediaType', 'mimeType', 'sizeBytes', 'dataUrl', 'externalUrl', 'filters', 'createdAt'])
+        && isValidId(data.id)
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidId(data.projectId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
+        && data.mediaType in ['image', 'gif', 'audio', 'video']
+        && data.mimeType is string && data.mimeType.size() >= 1 && data.mimeType.size() <= 80
+        && data.sizeBytes is number && data.sizeBytes >= 0 && data.sizeBytes <= 52428800
+        && (!('dataUrl' in data) || (data.dataUrl is string && data.dataUrl.size() <= 900000))
+        && (!('externalUrl' in data) || (data.externalUrl is string && data.externalUrl.size() <= 1000))
+        && (!('filters' in data) || (data.filters is map && data.filters.size() <= 15));
+    }
+
+    function isValidPublished(data) {
+      return data.keys().hasAll([
+          'slug', 'projectId', 'ownerId', 'isPublished', 'visibility',
+          'isPasswordProtected', 'title', 'celebrantName', 'themeSummary',
+          'publishedAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'slug', 'projectId', 'ownerId', 'isPublished', 'visibility',
+          'isPasswordProtected', 'passwordHint', 'expiresAt',
+          'title', 'celebrantName', 'themeSummary', 'publicPayload',
+          'sealedEnvelope', 'publishedAt', 'updatedAt'
+        ])
+        && isValidSlug(data.slug)
+        && isValidId(data.projectId)
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.isPublished is bool
+        && data.visibility in ['public', 'private']
+        && data.isPasswordProtected is bool
+        && (!('passwordHint' in data) || (data.passwordHint is string && data.passwordHint.size() <= 200))
+        && (!('expiresAt' in data) || (data.expiresAt is number && data.expiresAt >= 0))
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
+        && data.celebrantName is string && data.celebrantName.size() >= 1 && data.celebrantName.size() <= 100
+        && data.themeSummary is map && data.themeSummary.size() <= 15
+        && (!('publicPayload' in data) || (data.publicPayload is map && (!data.isPasswordProtected || data.publicPayload.size() == 0)))
+        && (!('sealedEnvelope' in data) || (data.sealedEnvelope is string && data.sealedEnvelope.size() <= 950000));
+    }
+
+    function isValidPublishedMedia(data) {
+      return data.keys().hasAll(['id', 'ownerId', 'slug', 'mediaType', 'mimeType', 'createdAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'slug', 'mediaType', 'mimeType', 'dataUrl', 'sealedMedia', 'externalUrl', 'createdAt'])
+        && isValidId(data.id)
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidSlug(data.slug)
+        && data.mediaType in ['image', 'gif', 'audio', 'video']
+        && data.mimeType is string && data.mimeType.size() >= 1 && data.mimeType.size() <= 80
+        && (!('dataUrl' in data) || (data.dataUrl is string && data.dataUrl.size() <= 900000))
+        && (!('sealedMedia' in data) || (data.sealedMedia is string && data.sealedMedia.size() <= 950000))
+        && (!('externalUrl' in data) || (data.externalUrl is string && data.externalUrl.size() <= 1000));
+    }
+
+    // --- Collection Rules ---
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == userId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoURL', 'updatedAt']);
+      allow delete: if false;
+
+      match /custom_templates/{templateId} {
+        allow get: if isValidId(userId) && isValidId(templateId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId)
+          && isValidId(templateId)
+          && isOwner(userId)
+          && isValidCustomTemplate(incoming())
+          && incoming().id == templateId
+          && incoming().ownerId == userId
+          && incoming().createdAt == request.time;
+        allow update: if isValidId(userId)
+          && isValidId(templateId)
+          && isOwner(userId)
+          && isValidCustomTemplate(incoming())
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'templateData']);
+        allow delete: if isValidId(userId) && isValidId(templateId) && isOwner(userId);
+      }
+    }
+
+    match /projects/{projectId} {
+      allow get: if isValidId(projectId) && isVerified() && (resource == null || existing().ownerId == request.auth.uid);
+      allow list: if isVerified() && resource.data.ownerId == request.auth.uid;
+      allow create: if isValidId(projectId)
+        && isVerified()
+        && isValidProject(incoming())
+        && incoming().id == projectId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(projectId)
+        && isOwner(existing().ownerId)
+        && isValidProject(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'slug', 'celebrantName', 'celebrantAge', 'birthdayDate',
+          'category', 'status', 'visibility', 'isPasswordProtected', 'passwordHint',
+          'expiresAt', 'themeConfig', 'settings', 'sections', 'updatedAt', 'publishedAt'
+        ]);
+      allow delete: if isValidId(projectId) && isOwner(existing().ownerId);
+
+      match /versions/{versionId} {
+        allow get: if isValidId(projectId) && isValidId(versionId) && isVerified()
+          && (resource == null || existing().ownerId == request.auth.uid)
+          && get(/databases/$(database)/documents/projects/$(projectId)).data.ownerId == request.auth.uid;
+        allow list: if isValidId(projectId) && isVerified() && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(projectId) && isValidId(versionId) && isVerified()
+          && isValidProjectVersion(incoming())
+          && incoming().id == versionId
+          && incoming().projectId == projectId
+          && exists(/databases/$(database)/documents/projects/$(projectId))
+          && get(/databases/$(database)/documents/projects/$(projectId)).data.ownerId == request.auth.uid
+          && incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isValidId(projectId) && isValidId(versionId) && isOwner(existing().ownerId);
+      }
+
+      match /media/{mediaId} {
+        allow get: if isValidId(projectId) && isValidId(mediaId) && isVerified()
+          && (resource == null || existing().ownerId == request.auth.uid)
+          && get(/databases/$(database)/documents/projects/$(projectId)).data.ownerId == request.auth.uid;
+        allow list: if isValidId(projectId) && isVerified() && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(projectId) && isValidId(mediaId) && isVerified()
+          && isValidProjectMedia(incoming())
+          && incoming().id == mediaId
+          && incoming().projectId == projectId
+          && exists(/databases/$(database)/documents/projects/$(projectId))
+          && get(/databases/$(database)/documents/projects/$(projectId)).data.ownerId == request.auth.uid
+          && incoming().createdAt == request.time;
+        allow update: if isValidId(projectId) && isValidId(mediaId) && isOwner(existing().ownerId)
+          && isValidProjectMedia(incoming())
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().projectId == existing().projectId
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'dataUrl', 'externalUrl', 'filters', 'sizeBytes']);
+        allow delete: if isValidId(projectId) && isValidId(mediaId) && isOwner(existing().ownerId);
+      }
+    }
+
+    match /published/{slug} {
+      allow get: if isValidSlug(slug) && (
+        resource == null
+        || (existing().isPublished == true
+          && existing().visibility == 'public'
+          && (!('expiresAt' in existing()) || existing().expiresAt == 0 || existing().expiresAt > request.time.toMillis()))
+        || isOwner(existing().ownerId)
+      );
+      allow list: if isVerified() && resource.data.ownerId == request.auth.uid;
+      allow create: if isValidSlug(slug)
+        && isVerified()
+        && isValidPublished(incoming())
+        && incoming().slug == slug
+        && exists(/databases/$(database)/documents/projects/$(incoming().projectId))
+        && get(/databases/$(database)/documents/projects/$(incoming().projectId)).data.ownerId == request.auth.uid
+        && incoming().publishedAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidSlug(slug)
+        && isOwner(existing().ownerId)
+        && isValidPublished(incoming())
+        && incoming().slug == existing().slug
+        && incoming().projectId == existing().projectId
+        && incoming().ownerId == existing().ownerId
+        && incoming().publishedAt == existing().publishedAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'isPublished', 'visibility', 'isPasswordProtected', 'passwordHint',
+          'expiresAt', 'title', 'celebrantName', 'themeSummary',
+          'publicPayload', 'sealedEnvelope', 'updatedAt'
+        ]);
+      allow delete: if isValidSlug(slug) && isOwner(existing().ownerId);
+
+      match /media/{mediaId} {
+        allow get: if isValidSlug(slug) && isValidId(mediaId) && (
+          resource == null
+          || (get(/databases/$(database)/documents/published/$(slug)).data.isPublished == true
+            && get(/databases/$(database)/documents/published/$(slug)).data.visibility == 'public'
+            && (!('expiresAt' in get(/databases/$(database)/documents/published/$(slug)).data)
+                || get(/databases/$(database)/documents/published/$(slug)).data.expiresAt == 0
+                || get(/databases/$(database)/documents/published/$(slug)).data.expiresAt > request.time.toMillis())
+            && (get(/databases/$(database)/documents/published/$(slug)).data.isPasswordProtected == false || !('dataUrl' in existing()) || existing().dataUrl == ''))
+          || isOwner(existing().ownerId)
+        );
+        allow list: if isValidSlug(slug) && isVerified() && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidSlug(slug) && isValidId(mediaId) && isVerified()
+          && isValidPublishedMedia(incoming())
+          && incoming().id == mediaId
+          && incoming().slug == slug
+          && exists(/databases/$(database)/documents/published/$(slug))
+          && get(/databases/$(database)/documents/published/$(slug)).data.ownerId == request.auth.uid
+          && incoming().createdAt == request.time;
+        allow update: if isValidSlug(slug) && isValidId(mediaId) && isOwner(existing().ownerId)
+          && isValidPublishedMedia(incoming())
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().slug == existing().slug
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['dataUrl', 'sealedMedia', 'externalUrl']);
+        allow delete: if isValidSlug(slug) && isValidId(mediaId) && isOwner(existing().ownerId);
+      }
+    }
+  }
+}

@@ -1,0 +1,448 @@
+{
+  "entities": {
+    "StudioUserProfile": {
+      "title": "StudioUserProfile",
+      "description": "Private profile record for an authenticated Studio owner.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 100
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 200
+        },
+        "photoURL": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "createdAt", "updatedAt"]
+    },
+    "BirthdayProject": {
+      "title": "BirthdayProject",
+      "description": "Private editable birthday website project owned by a Studio user.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "slug": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100,
+          "pattern": "^[a-z0-9\\-]+$"
+        },
+        "celebrantName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "celebrantAge": {
+          "type": "number"
+        },
+        "birthdayDate": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 40
+        },
+        "category": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "status": {
+          "type": "string",
+          "enum": ["draft", "published"]
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["public", "private"]
+        },
+        "isPasswordProtected": {
+          "type": "boolean"
+        },
+        "passwordHint": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 200
+        },
+        "expiresAt": {
+          "type": "number"
+        },
+        "themeConfig": {
+          "type": "object"
+        },
+        "settings": {
+          "type": "object"
+        },
+        "sections": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "publishedAt": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "title",
+        "slug",
+        "celebrantName",
+        "status",
+        "visibility",
+        "isPasswordProtected",
+        "themeConfig",
+        "settings",
+        "sections",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ProjectVersion": {
+      "title": "ProjectVersion",
+      "description": "Immutable version history snapshot for a BirthdayProject.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "projectId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "snapshot": {
+          "type": "object"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerId", "projectId", "label", "snapshot", "createdAt"]
+    },
+    "ProjectMedia": {
+      "title": "ProjectMedia",
+      "description": "Media asset stored separately from the main project document.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "projectId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "mediaType": {
+          "type": "string",
+          "enum": ["image", "gif", "audio", "video"]
+        },
+        "mimeType": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "sizeBytes": {
+          "type": "number"
+        },
+        "dataUrl": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 900000
+        },
+        "externalUrl": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 1000
+        },
+        "filters": {
+          "type": "object"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerId", "projectId", "name", "mediaType", "mimeType", "sizeBytes", "createdAt"]
+    },
+    "PublishedBirthday": {
+      "title": "PublishedBirthday",
+      "description": "Public read-only snapshot of a published birthday website. Contains no private Studio drafts or owner PII.",
+      "type": "object",
+      "properties": {
+        "slug": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100,
+          "pattern": "^[a-z0-9\\-]+$"
+        },
+        "projectId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "isPublished": {
+          "type": "boolean"
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["public", "private"]
+        },
+        "isPasswordProtected": {
+          "type": "boolean"
+        },
+        "passwordHint": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 200
+        },
+        "expiresAt": {
+          "type": "number"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "celebrantName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "themeSummary": {
+          "type": "object"
+        },
+        "publicPayload": {
+          "type": "object"
+        },
+        "sealedEnvelope": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 950000
+        },
+        "publishedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "slug",
+        "projectId",
+        "ownerId",
+        "isPublished",
+        "visibility",
+        "isPasswordProtected",
+        "title",
+        "celebrantName",
+        "themeSummary",
+        "publishedAt",
+        "updatedAt"
+      ]
+    },
+    "PublishedMedia": {
+      "title": "PublishedMedia",
+      "description": "Published media item for a live birthday website (unsealed for public or AES-GCM encrypted for password-protected sites).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "slug": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100,
+          "pattern": "^[a-z0-9\\-]+$"
+        },
+        "mediaType": {
+          "type": "string",
+          "enum": ["image", "gif", "audio", "video"]
+        },
+        "mimeType": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "dataUrl": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 900000
+        },
+        "sealedMedia": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 950000
+        },
+        "externalUrl": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 1000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerId", "slug", "mediaType", "mimeType", "createdAt"]
+    },
+    "CustomTemplate": {
+      "title": "CustomTemplate",
+      "description": "Owner-saved reusable birthday website template.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "category": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "templateData": {
+          "type": "object"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerId", "name", "category", "templateData", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/StudioUserProfile" },
+      "description": "Private owner profile documents, readable and writable only by the owner."
+    },
+    "/users/{userId}/custom_templates/{templateId}": {
+      "schema": { "$ref": "#/entities/CustomTemplate" },
+      "description": "Custom reusable birthday templates saved by the owner."
+    },
+    "/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/BirthdayProject" },
+      "description": "Private editable birthday studio projects strictly isolated per owner."
+    },
+    "/projects/{projectId}/versions/{versionId}": {
+      "schema": { "$ref": "#/entities/ProjectVersion" },
+      "description": "Saved version history snapshots for a project."
+    },
+    "/projects/{projectId}/media/{mediaId}": {
+      "schema": { "$ref": "#/entities/ProjectMedia" },
+      "description": "Private uploaded media assets belonging to a project."
+    },
+    "/published/{slug}": {
+      "schema": { "$ref": "#/entities/PublishedBirthday" },
+      "description": "Public read-only snapshot of a published birthday website."
+    },
+    "/published/{slug}/media/{mediaId}": {
+      "schema": { "$ref": "#/entities/PublishedMedia" },
+      "description": "Published media assets for a live birthday website."
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Atelier Lumi — Luxury Birthday Studio",
+  "description": "Private visual birthday website builder with custom luxury themes, animations, media manager, server-side password protection, and live share links.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,182 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-display: 'Playfair Display', Georgia, serif;
+    --font-sans: 'Plus Jakarta Sans', system-ui, sans-serif;
+    --font-mono: 'JetBrains Mono', monospace;
+  }
+
+  html {
+    scroll-behavior: smooth;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-mono-tabular {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Custom sleek scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.25);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.45);
+}
+
+/* --- Birthday Animation Library (Compositor-Friendly) --- */
+@keyframes anim-fadeIn {
+  from { opacity: 0; transform: translateY(12px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes anim-fadeOut {
+  0% { opacity: 1; }
+  50% { opacity: 0.35; }
+  100% { opacity: 1; }
+}
+
+@keyframes anim-zoomIn {
+  from { opacity: 0; transform: scale(0.9); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+@keyframes anim-zoomOut {
+  from { opacity: 0; transform: scale(1.1); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+@keyframes anim-bounce {
+  0%, 100% { transform: translateY(0); }
+  45% { transform: translateY(-10px); }
+  70% { transform: translateY(-4px); }
+}
+
+@keyframes anim-flip {
+  0% { opacity: 0; transform: perspective(800px) rotateX(24deg); }
+  100% { opacity: 1; transform: perspective(800px) rotateX(0deg); }
+}
+
+@keyframes anim-flip3d {
+  0% { transform: perspective(900px) rotateY(-14deg); }
+  50% { transform: perspective(900px) rotateY(14deg); }
+  100% { transform: perspective(900px) rotateY(-14deg); }
+}
+
+@keyframes anim-rotate {
+  0% { transform: rotate(-2deg); }
+  50% { transform: rotate(2deg); }
+  100% { transform: rotate(-2deg); }
+}
+
+@keyframes anim-slide {
+  from { opacity: 0; transform: translateX(-24px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+@keyframes anim-float {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-10px); }
+}
+
+@keyframes anim-pulse {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(1.03); opacity: 0.92; }
+}
+
+@keyframes anim-glow {
+  0%, 100% { filter: drop-shadow(0 0 8px rgba(245, 158, 11, 0.35)); }
+  50% { filter: drop-shadow(0 0 22px rgba(245, 158, 11, 0.7)); }
+}
+
+@keyframes anim-shake {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-4px); }
+  40% { transform: translateX(4px); }
+  60% { transform: translateX(-3px); }
+  80% { transform: translateX(3px); }
+}
+
+@keyframes candle-flicker {
+  0%, 100% { transform: scaleY(1) scaleX(1) rotate(-1deg); opacity: 0.95; }
+  33% { transform: scaleY(1.12) scaleX(0.92) rotate(2deg); opacity: 1; }
+  66% { transform: scaleY(0.94) scaleX(1.05) rotate(-2deg); opacity: 0.9; }
+}
+
+@keyframes gift-lid-open {
+  0% { transform: translateY(0) rotate(0deg); }
+  100% { transform: translateY(-38px) rotate(-16deg) scale(0.95); opacity: 0.15; }
+}
+
+@keyframes vinyl-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+.bday-anim-fadeIn { animation-name: anim-fadeIn; animation-fill-mode: both; }
+.bday-anim-fadeOut { animation-name: anim-fadeOut; animation-fill-mode: both; }
+.bday-anim-zoomIn { animation-name: anim-zoomIn; animation-fill-mode: both; }
+.bday-anim-zoomOut { animation-name: anim-zoomOut; animation-fill-mode: both; }
+.bday-anim-bounce { animation-name: anim-bounce; animation-fill-mode: both; }
+.bday-anim-flip { animation-name: anim-flip; animation-fill-mode: both; }
+.bday-anim-flip3d { animation-name: anim-flip3d; animation-fill-mode: both; }
+.bday-anim-rotate { animation-name: anim-rotate; animation-fill-mode: both; }
+.bday-anim-slide { animation-name: anim-slide; animation-fill-mode: both; }
+.bday-anim-float { animation-name: anim-float; animation-fill-mode: both; }
+.bday-anim-pulse { animation-name: anim-pulse; animation-fill-mode: both; }
+.bday-anim-glow { animation-name: anim-glow; animation-fill-mode: both; }
+.bday-anim-shake { animation-name: anim-shake; animation-fill-mode: both; }
+
+.candle-flame {
+  animation: candle-flicker 0.8s ease-in-out infinite;
+  transform-origin: bottom center;
+}
+
+.vinyl-spinning {
+  animation: vinyl-spin 6s linear infinite;
+}
+
+/* 3D Gallery Card perspective */
+.card-3d-tilt {
+  transition: transform 280ms cubic-bezier(0.16, 1, 0.3, 1);
+  transform-style: preserve-3d;
+}
+.card-3d-tilt:hover {
+  transform: perspective(900px) rotateY(6deg) rotateX(4deg) translateY(-4px);
+}
+
+/* Layered Project Stack Deck transitions */
+.deck-card {
+  transition: transform 320ms cubic-bezier(0.16, 1, 0.3, 1), opacity 260ms ease, filter 260ms ease;
+  will-change: transform, opacity;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
